@@ -2208,6 +2208,14 @@ void ElementManager::OnListComponentUpdated(
     if (list && list->DisableListPlatformImplementation() && component) {
       list->OnComponentFinished(component, options);
     }
+  } else if (options->list_id_ != 0 && !options->operation_ids_.empty() &&
+             !options->list_item_ids_.empty() &&
+             options->operation_ids_.size() == options->list_item_ids_.size() &&
+             node_manager_) {
+    Element *list = node_manager_->Get(options->list_id_);
+    if (list && list->DisableListPlatformImplementation()) {
+      list->OnListItemBatchFinished(options);
+    }
   }
 }
 
