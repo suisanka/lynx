@@ -28,6 +28,7 @@
 #include "core/runtime/lepusng/qjs_callback.h"
 #include "core/runtime/profile/runtime_profiler_manager.h"
 #include "core/runtime/trace/runtime_trace_event_def.h"
+#include "core/volta/volta_spark_ops.h"
 #include "quickjs/include/quickjs.h"
 
 namespace lynx {
@@ -544,7 +545,8 @@ QuickContext::QuickContext(runtime::MTSRuntime* runtime_private,
       top_level_function_(LEPUS_UNDEFINED),
       use_lepus_strict_mode_(false),
       debuginfo_outside_(false),
-      current_this_(LEPUS_UNDEFINED) {
+      current_this_(LEPUS_UNDEFINED),
+      instance_id_(page_options.GetInstanceID()) {
   // TODO(nihao.royal): maybe add a platform interface to enable the runtime
   // leak checker later;
   if (tasm::LynxEnv::GetInstance().EnableQuickJsThreadChecker()) {
@@ -604,6 +606,7 @@ QuickContext::QuickContext(runtime::MTSRuntime* runtime_private,
 }
 
 QuickContext::~QuickContext() {
+  volta::UnregisterMtsSparkOps(lepus_context_);
   if (runtime_) {
     LEPUS_SetGCObserver(runtime_, nullptr);
   }

@@ -254,6 +254,7 @@ class QuickContext : private LEPUSRuntimeData,
 
   void SetDebugSourceCode(const std::string& source) { debug_source_ = source; }
   const std::string& GetDebugSourceCode() const { return debug_source_; }
+  int32_t GetInstanceId() const { return instance_id_; }
 
   static QuickContext* GetFromJsContext(LEPUSContext* ctx) {
     auto* env = QuickContextEnvWrapper::GetFromJsContext(ctx);
@@ -294,6 +295,7 @@ class QuickContext : private LEPUSRuntimeData,
 
   // debugger source code
   std::string debug_source_;
+  int32_t instance_id_ = tasm::PageOptions::kUnknownInstanceID;
 
 #if ENABLE_TRACE_PERFETTO
   bool force_report_memory_info_{false};

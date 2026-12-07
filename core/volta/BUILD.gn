@@ -1,0 +1,30 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("../../testing/test.gni")
+import("../Lynx.gni")
+
+lynx_core_source_set("volta_spark_ops") {
+  sources = [
+    "volta_spark_ops.cc",
+    "volta_spark_ops.h",
+  ]
+
+  deps = [
+    "../../base/src:base_log_headers",
+    "../runtime/js/jsi",
+  ]
+
+  if (!is_android && !is_oliver_ssr) {
+    deps += [ "../../third_party/quickjs" ]
+  }
+
+  if (is_android) {
+    sources += [
+      "android/volta_spark_ops_android.cc",
+      "android/volta_spark_ops_android.h",
+    ]
+    deps += [ "../base" ]
+  }
+}

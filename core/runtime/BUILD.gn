@@ -22,6 +22,7 @@ lynx_core_source_set("runtime") {
 
   deps = [
     "../../third_party/rapidjson",
+    "../volta:volta_spark_ops",
     "common:reporter",
     "common/bindings/modules:native_modules",
     "js:js",

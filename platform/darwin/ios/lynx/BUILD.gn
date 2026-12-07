@@ -30,6 +30,7 @@ podspec_target("lynx_podspec") {
     # Keep the C API headers at their source paths in published Pods.
     preserve_paths =
         rebase_path([
+                      "../../../../core/volta/volta_spark_ops.h",
                       "../../../embedder/public/capi/lynx_export.h",
                       "../../../embedder/public/capi/lynx_platform_view_capi.h",
                     ],
@@ -668,6 +669,7 @@ subspec_target("JSRuntime") {
     "../../../../core/runtime/profile:profile",
     "../../../../core/runtime/profile/quickjs:quickjs_profile",
     "../../../../core/runtime/trace:runtime_trace",
+    "../../../../core/volta:volta_spark_ops",
   ]
 
   libraries = [ "stdc++" ]

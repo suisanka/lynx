@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 
+#include "base/include/fml/message_loop.h"
 #include "base/include/log/logging.h"
 #include "core/inspector/console_message_postman.h"
 #include "core/renderer/tasm/config.h"
@@ -16,6 +17,7 @@
 #include "core/runtime/js/bindings/console.h"
 #include "core/runtime/js/bindings/text_codec_helper.h"
 #include "core/runtime/js/utils.h"
+#include "core/volta/volta_spark_ops.h"
 
 namespace lynx {
 namespace runtime {
@@ -67,6 +69,14 @@ void Global::Init(Runtime& runtime,
         runtime, std::make_shared<TextCodecHelper>());
     global.setProperty(runtime, "TextCodecHelper", text_codec_helper_obj);
   }
+
+  fml::RefPtr<fml::TaskRunner> volta_task_runner;
+  if (auto* loop = fml::MessageLoop::IsInitializedForCurrentThread()) {
+    volta_task_runner = loop->GetTaskRunner();
+  }
+  volta_spark_guard_ = volta::RegisterBtsSparkOps(
+      runtime, global, std::move(volta_task_runner),
+      page_options.GetInstanceID());
 
   if (tasm::LynxEnv::GetInstance().IsDevToolEnabled()) {
     auto& group_id = runtime.getGroupId();

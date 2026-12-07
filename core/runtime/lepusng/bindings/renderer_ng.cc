@@ -5,6 +5,7 @@
 
 #include <sstream>
 
+#include "base/include/fml/message_loop.h"
 #include "base/include/log/logging.h"
 #include "base/include/string/string_utils.h"
 #include "base/include/value/base_value.h"
@@ -15,7 +16,10 @@
 #include "core/runtime/lepus/bindings/renderer.h"
 #include "core/runtime/lepus/bindings/renderer_functions.h"
 #include "core/runtime/lepus/builtin.h"
+#include "core/runtime/lepusng/quick_context.h"
 #include "core/runtime/trace/runtime_trace_event_def.h"
+#include "core/shell/runtime/mts/mts_runtime.h"
+#include "core/volta/volta_spark_ops.h"
 
 namespace lynx {
 namespace tasm {
@@ -194,6 +198,20 @@ void Renderer::RegisterBuiltin(runtime::MTSRuntime* context, ArchOption option,
       funcs = GetBuiltinFunctionsForRadon(size);
   }
   context->RegisterGlobalFunction(funcs, size);
+  if (context->IsLepusNGContext()) {
+    auto* qctx = runtime::MTSRuntime::ToQuickContext(context);
+    if (qctx != nullptr) {
+      fml::RefPtr<fml::TaskRunner> task_runner;
+      if (auto* delegate = context->GetDelegate()) {
+        task_runner = delegate->GetLepusTimedTaskRunner();
+      } else if (auto* loop =
+                     fml::MessageLoop::IsInitializedForCurrentThread()) {
+        task_runner = loop->GetTaskRunner();
+      }
+      volta::RegisterMtsSparkOps(qctx->context(), qctx->GetInstanceId(),
+                                 std::move(task_runner));
+    }
+  }
   if (option == ArchOption::FIBER_ARCH && enable_element_api_new_registration) {
     RegisterFiberFastPathFunctions(context);
   }

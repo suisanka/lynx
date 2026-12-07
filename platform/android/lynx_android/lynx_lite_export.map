@@ -1,6 +1,7 @@
 {
     global:
         JNI_OnLoad;
+        volta_*;
         _ZN4lynx4base7logging*;
         _ZN4lynx4base7android*;
     local:

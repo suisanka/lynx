@@ -24,6 +24,9 @@ class Global : public HostGlobal {
   void EnsureConsole(Runtime& runtime,
                      std::shared_ptr<ConsoleMessagePostMan>& post_man,
                      const tasm::PageOptions& page_options);
+
+ private:
+  std::shared_ptr<void> volta_spark_guard_;
 };
 
 }  // namespace js

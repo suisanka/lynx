@@ -88,6 +88,7 @@ group("lynx_android_lib") {
     "../../../core/shared_data:shared_data",
     "../../../core/shell/host_script/android:process_runtime_android",
     "../../../core/value_wrapper:value_wrapper",
+    "../../../core/volta:volta_spark_ops",
     "../../../gfx:gfx_headers",
     "../../../third_party/rapidjson:rapidjson",
   ]

@@ -22,6 +22,7 @@
 #include "core/runtime/lepus/tasks/lepus_callback_manager.h"
 #include "core/runtime/lepusng/quick_context.h"
 #include "core/runtime/profile/lepusng/lepusng_profiler.h"
+#include "core/volta/volta_spark_ops.h"
 #include "core/services/event_report/event_tracker.h"
 #include "core/services/feature_count/feature_counter.h"
 #include "core/services/performance/memory_monitor/global_memory_monitor.h"
@@ -435,6 +436,13 @@ void TemplateEntry::SetTemplateAssembler(TemplateAssembler* assembler) {
   vm_context_->ResetGlobalData(
       BASE_STATIC_STRING(tasm::kTemplateAssembler),
       lepus::Value(static_cast<runtime::MTSRuntime::Delegate*>(assembler)));
+  if (vm_context_->IsLepusNGContext() && assembler != nullptr) {
+    auto* qctx = runtime::MTSRuntime::ToQuickContext(vm_context_.get());
+    if (qctx != nullptr) {
+      volta::BindMtsSparkContext(qctx->context(), assembler->GetInstanceId(),
+                                 assembler->GetLepusTimedTaskRunner());
+    }
+  }
 }
 
 lepus::Value TemplateEntry::ElementFromBinary(const std::string& key,

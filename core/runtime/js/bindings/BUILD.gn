@@ -46,7 +46,10 @@ lynx_core_source_set("bindings") {
     "event:js_runtime",
     "resource:js_runtime",
   ]
-  deps = [ "../../../../third_party/rapidjson:rapidjson" ]
+  deps = [
+    "../../../../third_party/rapidjson:rapidjson",
+    "../../../volta:volta_spark_ops",
+  ]
 }
 
 unittest_set("bindings_unittests_testset") {
