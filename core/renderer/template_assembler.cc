@@ -3958,7 +3958,7 @@ void TemplateAssembler::OnLayoutAfter(PipelineLayoutData& layout_data) {
 
   ExecuteOnLayoutReadyHooks();
 
-  if (IsEmbeddedModeOn()) {
+  if (IsEmbeddedModeOn() || GetPageOptions().IsLayoutInElementModeOn()) {
     if (layout_data.layout_triggered) {
       delegate_.OnPageUpdated(layout_data.is_first_layout);
     }
