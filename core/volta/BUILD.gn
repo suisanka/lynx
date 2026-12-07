@@ -28,3 +28,23 @@ lynx_core_source_set("volta_spark_ops") {
     deps += [ "../base" ]
   }
 }
+
+unittest_set("volta_spark_ops_testset") {
+  sources = [ "volta_spark_ops_unittest.cc" ]
+
+  deps = [
+    ":volta_spark_ops",
+    "../../testing/utils:runtime_utils",
+    "../renderer:tasm",
+    "../renderer/dom:dom",
+    "../renderer/dom:renderer_dom",
+    "../runtime:runtime",
+    "../runtime/lepus/bindings:bindings",
+    "../shell/testing:mock_tasm_delegate_testset",
+  ]
+}
+
+unittest_exec("volta_spark_ops_unittests_exec") {
+  sources = []
+  deps = [ ":volta_spark_ops_testset" ]
+}

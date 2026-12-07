@@ -417,7 +417,9 @@ jobs:
             GN_ARGS="${GN_ARGS} cc_wrapper=\"sccache\""
           fi
           gn gen out/Default --args="${GN_ARGS}"
-          ninja -C out/Default list_container_testset_exec
+          ninja -C out/Default list_container_testset_exec volta_spark_ops_unittests_exec runtime_tests_exec
           echo "=== sccache stats (cpp-list-tests) ==="
           sccache --show-stats || true
           ./out/Default/list_container_testset_exec
+          ./out/Default/volta_spark_ops_unittests_exec
+          ./out/Default/runtime_tests_exec --gtest_filter="*UtilTests*:*GlobalTest*"
