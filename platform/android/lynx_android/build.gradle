@@ -120,11 +120,15 @@ android {
         release {
             externalNativeBuild {
                 cmake {
+                    def resolvedPgoMode = (rootProject.findProperty("pgoMode") ?: "none").toString().trim()
+                    def resolvedPgoProfile = (rootProject.findProperty("pgoProfile") ?: "").toString().trim()
                     arguments '-DANDROID_PLATFORM=android-26',
                             '-DANDROID_TOOLCHAIN=clang',
                             '-DANDROID_STL='+getCppLib(),
                             '-DLOCAL_ARM_NEON=true',
                             '-DBUILD_TYPE=release',
+                            '-DVOLTA_PGO_MODE='+resolvedPgoMode,
+                            '-DVOLTA_PGO_PROFILE='+resolvedPgoProfile,
                             '-LH'//To show compile parameters
                 }
             }
@@ -190,6 +194,10 @@ android {
         main {
             assets.srcDirs = ['src/main/assets']
             res.srcDirs = ['src/main/res']
+            def resolvedPgoMode = (rootProject.findProperty("pgoMode") ?: "none").toString().trim()
+            if (resolvedPgoMode == "generate") {
+                java.srcDirs += ['src/pgo/java']
+            }
         }
 
         androidTest {

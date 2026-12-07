@@ -22,6 +22,7 @@ cmake_target("lynx_android") {
   deps = [
     ":lynx_android_lib",
     ":lynx_jni_files",
+    ":lynx_pgo_jni",
     "../../../base/platform/android:LynxBase",
     "../../../base/trace/android:LynxTrace",
     "../../../core/build:build",
@@ -120,6 +121,10 @@ group("lynx_android_lib") {
       "//third_party/googletest_custom:gtest_custom",
     ]
   }
+}
+
+lynx_core_source_set("lynx_pgo_jni") {
+  sources = [ "src/pgo/jni/lynx_pgo_jni.cc" ]
 }
 
 group("lynx_jni_files") {

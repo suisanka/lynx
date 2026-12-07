@@ -23,6 +23,20 @@ on:
         required: false
         default: false
         type: boolean
+      pgo_mode:
+        description: 'Clang IR PGO mode for liblynx.so'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - generate
+          - use
+      pgo_profile_tag:
+        description: 'GitHub Release tag on suisanka/lynx containing lynx.profdata (required when pgo_mode=use)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -117,6 +131,38 @@ jobs:
         with:
           cache-backend: 'github'
 
+      - name: Download PGO profile data (when pgo_mode=use)
+        id: pgo
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PGO_MODE="${{ inputs.pgo_mode }}"
+          PGO_TAG="${{ inputs.pgo_profile_tag }}"
+          PGO_PROFILE_PATH=""
+          if [ "$PGO_MODE" = "use" ]; then
+            if [ -z "$PGO_TAG" ]; then
+              echo "ERROR: pgo_profile_tag is required when pgo_mode=use"
+              exit 1
+            fi
+            PGO_DIR="$GITHUB_WORKSPACE/pgo-profile"
+            mkdir -p "$PGO_DIR"
+            gh release download "$PGO_TAG" -R "$GITHUB_REPOSITORY" -p "lynx.profdata" -D "$PGO_DIR"
+            PGO_PROFILE_PATH="$PGO_DIR/lynx.profdata"
+            if [ ! -s "$PGO_PROFILE_PATH" ]; then
+              echo "ERROR: Missing or empty $PGO_PROFILE_PATH"
+              exit 1
+            fi
+            ls -lh "$PGO_PROFILE_PATH"
+            LLVM_PROFDATA="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata"
+            if [ -x "$LLVM_PROFDATA" ]; then
+              "$LLVM_PROFDATA" show --topn=15 "$PGO_PROFILE_PATH" || true
+            fi
+          fi
+          echo "pgo_mode=${PGO_MODE}" >> "$GITHUB_OUTPUT"
+          echo "pgo_profile_path=${PGO_PROFILE_PATH}" >> "$GITHUB_OUTPUT"
+
       - name: Build Core Android Runtime AARs (Release, noasan, trace=none)
         shell: bash
         run: |
@@ -124,6 +170,10 @@ jobs:
           cd "$GITHUB_WORKSPACE/lynx"
           source tools/envsetup.sh
           set -u
+          PGO_ARGS=("-PpgoMode=${{ steps.pgo.outputs.pgo_mode }}")
+          if [ -n "${{ steps.pgo.outputs.pgo_profile_path }}" ]; then
+            PGO_ARGS+=("-PpgoProfile=${{ steps.pgo.outputs.pgo_profile_path }}")
+          fi
           pushd platform/android
           ./gradlew \
             :LynxBase:assembleNoasanRelease \
@@ -135,6 +185,7 @@ jobs:
             -Penable_trace=none \
             -PabiList="${{ inputs.abi_list }}" \
             -PbuildLynxDebugSo \
+            "${PGO_ARGS[@]}" \
             --no-daemon
           ./gradlew \
             :LynxBase:publishReleasePublicationToMavenRepository \
@@ -148,6 +199,7 @@ jobs:
             -Penable_trace=none \
             -PabiList="${{ inputs.abi_list }}" \
             -PbuildLynxDebugSo \
+            "${PGO_ARGS[@]}" \
             --no-daemon
           popd
 
@@ -177,6 +229,9 @@ jobs:
           done
 
           # Verify expected binaries and assets for every requested ABI
+          PGO_MODE="${{ steps.pgo.outputs.pgo_mode }}"
+          AUDIT_DIR="$GITHUB_WORKSPACE/audit"
+          mkdir -p "$AUDIT_DIR"
           IFS=',' read -r -a ABIS <<< "${{ inputs.abi_list }}"
           for abi in "${ABIS[@]}"; do
             abi="$(echo "$abi" | xargs)"
@@ -186,6 +241,27 @@ jobs:
             unzip -l "$DIST_DIR/lynx-gfx-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxgfx.so"
             unzip -l "$DIST_DIR/lynx-trace-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxtrace.so"
             unzip -l "$DIST_DIR/service-api-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynx_service_api.so"
+            unzip -qo "$DIST_DIR/lynx-${MAVEN_VERSION}.aar" "jni/${abi}/liblynx.so" "classes.jar" -d "$AUDIT_DIR/${abi}"
+            SO_PATH="$AUDIT_DIR/${abi}/jni/${abi}/liblynx.so"
+            JAR_PATH="$AUDIT_DIR/${abi}/classes.jar"
+            ls -lh "$SO_PATH"
+            LLVM_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            if [ "$PGO_MODE" = "generate" ]; then
+              "$LLVM_BIN/llvm-nm" -D "$SO_PATH" | grep -q "Java_io_volta_lynx_LynxPgo_flush"
+              "$LLVM_BIN/llvm-readelf" -S "$SO_PATH" | grep -q "__llvm_prf_cnts"
+              unzip -l "$JAR_PATH" | grep -q "io/volta/lynx/LynxPgo.class"
+              echo "PGO generate audit PASSED for ${abi}: LynxPgo JNI + __llvm_prf_cnts verified"
+            else
+              if "$LLVM_BIN/llvm-nm" -D "$SO_PATH" | grep -q "Java_io_volta_lynx_LynxPgo_flush"; then
+                echo "ERROR: LynxPgo JNI symbol leaked into ${PGO_MODE} build!"
+                exit 1
+              fi
+              if unzip -l "$JAR_PATH" | grep -q "io/volta/lynx/LynxPgo.class"; then
+                echo "ERROR: LynxPgo.class leaked into ${PGO_MODE} build!"
+                exit 1
+              fi
+              echo "PGO production hygiene audit PASSED for ${abi} (pgo_mode=${PGO_MODE}, 0 bytes PGO helper)"
+            fi
           done
           unzip -l "$DIST_DIR/lynx-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
           unzip -l "$DIST_DIR/lynx-jssdk-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
@@ -209,6 +285,8 @@ jobs:
               "ref": os.environ["GITHUB_REF"],
               "run_id": os.environ["GITHUB_RUN_ID"],
               "abi_list": "${{ inputs.abi_list }}",
+              "pgo_mode": "${{ steps.pgo.outputs.pgo_mode }}",
+              "pgo_profile_tag": "${{ inputs.pgo_profile_tag }}",
               "release_tag": "${{ steps.meta.outputs.release_tag }}",
               "maven_version": "${{ steps.meta.outputs.maven_version }}",
               "files": files,
@@ -242,6 +320,7 @@ jobs:
           - Commit: \`${GITHUB_SHA}\`
           - Branch/Ref: \`${GITHUB_REF}\`
           - ABIs: \`${{ inputs.abi_list }}\`
+          - PGO Mode: \`${{ steps.pgo.outputs.pgo_mode }}\` (profile: \`${{ inputs.pgo_profile_tag || 'none' }}\`)
           - Maven Version: \`${MAVEN_VERSION}\`
           - Modules: \`lynx\`, \`lynx-jssdk\`, \`lynx-base\`, \`lynx-gfx\`, \`lynx-trace\`, \`service-api\`
           - Workflow Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
