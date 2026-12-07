@@ -607,6 +607,12 @@ public class PlatformRendererContext implements TextMeasurerProvider {
       LynxBaseUI createdUI = owner.getNode(sign);
       LynxBaseUI rendererHostUI = resolveRendererHostUI(createdUI);
       IRendererHost host = resolveRendererHost(rendererHostUI);
+      if (host == null && rendererHostUI instanceof LynxUI) {
+        View contentView = ((LynxUI<?>) rendererHostUI).getView();
+        if (contentView != null) {
+          host = new LynxUIHostWrapper(mContext, (LynxUI<?>) rendererHostUI, contentView);
+        }
+      }
       if (host != null) {
         Renderer renderer = host.createRenderer(this, sign);
         renderer.setUIHost(rendererHostUI);
@@ -754,20 +760,25 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     if (mFocusedTarget != null && mFocusedTarget.containsSign(sign)) {
       mFocusedTarget = null;
     }
+    IRendererHost host = mViewHolder.get(sign);
+    boolean isWrappedHost = host instanceof LynxUIHostWrapper;
+    if (isWrappedHost) {
+      ((LynxUIHostWrapper) host).detachContentView();
+    }
     LynxUIOwner owner = mContext.getLynxUIOwner();
-    boolean shouldRemoveFromNativeParent = false;
+    boolean shouldRemoveFromNativeParent = isWrappedHost;
     if (owner != null && owner.getNode(sign) != null) {
       LynxBaseUI child = owner.getNode(sign);
-      shouldRemoveFromNativeParent = !(child.getParent() instanceof LynxBaseUI);
+      shouldRemoveFromNativeParent =
+          shouldRemoveFromNativeParent || !(child.getParent() instanceof LynxBaseUI);
       owner.destroy(-1, child.getSign());
     }
 
-    IRendererHost host = mViewHolder.get(sign);
     try {
       if (host != null) {
         View hostView = host.getView();
         if (shouldRemoveFromNativeParent && hostView != null) {
-          View parent = (View) hostView.getParent();
+          ViewParent parent = hostView.getParent();
           if (parent instanceof ViewGroup) {
             ((ViewGroup) parent).removeView(hostView);
           }
@@ -784,23 +795,25 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   @CalledByNative
   void insertPlatformRenderer(int parent, int child, int index, boolean shouldUpdateUIOwner) {
+    IRendererHost hParent = mViewHolder.get(parent);
     IRendererHost childHost = mViewHolder.get(child);
     if (childHost != null && childHost.getRenderer() != null) {
       childHost.getRenderer().mParentSign = parent;
     }
+    boolean involvesWrapper =
+        childHost instanceof LynxUIHostWrapper || hParent instanceof LynxUIHostWrapper;
     LynxUIOwner owner = mContext.getLynxUIOwner();
     LynxBaseUI parentUI = owner != null ? owner.getNode(parent) : null;
     LynxBaseUI childUI = owner != null ? owner.getNode(child) : null;
-    if (shouldUpdateUIOwner && parentUI != null && childUI != null) {
+    if (!involvesWrapper && shouldUpdateUIOwner && parentUI != null && childUI != null) {
       owner.insert(parent, child, index);
       return;
     }
-    if (!shouldUpdateUIOwner && childUI != null && childUI.isOverlay()) {
+    if (!involvesWrapper && !shouldUpdateUIOwner && childUI != null && childUI.isOverlay()) {
       return;
     }
 
-    IRendererHost hParent = mViewHolder.get(parent);
-    IRendererHost hChild = mViewHolder.get(child);
+    IRendererHost hChild = childHost;
     if (hParent == null || hChild == null) {
       return;
     }
@@ -818,10 +831,15 @@ public class PlatformRendererContext implements TextMeasurerProvider {
       ((ViewGroup) oldParent).removeView(childView);
     }
     int count = parentView.getChildCount();
-    if (index == -1 || index >= count) {
+    int insertIndex = index;
+    if (hParent instanceof LynxUIHostWrapper && insertIndex >= 0
+        && ((LynxUIHostWrapper) hParent).getContentView() != null) {
+      insertIndex += 1;
+    }
+    if (insertIndex == -1 || insertIndex >= count) {
       parentView.addView(childView);
     } else {
-      parentView.addView(childView, index);
+      parentView.addView(childView, insertIndex);
     }
   }
 
@@ -1314,17 +1332,20 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   @CalledByNative
   void removePlatformRendererFromParent(int parent, int sign, boolean shouldUpdateUIOwner) {
     IRendererHost removedHost = mViewHolder.get(sign);
+    IRendererHost parentHost = mViewHolder.get(parent);
     if (removedHost != null && removedHost.getRenderer() != null) {
       removedHost.getRenderer().onRemoveFromParent();
     }
+    boolean involvesWrapper =
+        removedHost instanceof LynxUIHostWrapper || parentHost instanceof LynxUIHostWrapper;
     LynxUIOwner owner = mContext.getLynxUIOwner();
     LynxBaseUI parentUI = owner != null ? owner.getNode(parent) : null;
     LynxBaseUI childUI = owner != null ? owner.getNode(sign) : null;
-    if (shouldUpdateUIOwner && parentUI != null && childUI != null) {
+    if (!involvesWrapper && shouldUpdateUIOwner && parentUI != null && childUI != null) {
       owner.remove(parent, sign);
       return;
     }
-    if (!shouldUpdateUIOwner && childUI != null && childUI.isOverlay()) {
+    if (!involvesWrapper && !shouldUpdateUIOwner && childUI != null && childUI.isOverlay()) {
       return;
     }
 
