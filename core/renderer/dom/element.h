@@ -1402,6 +1402,9 @@ class Element : public lepus::RefCounted,
   // Finish ScrollToPosition.
   virtual void ScrollStopped() {}
 
+  // Prefetch adjacent off-screen list items during post-frame idle gap.
+  virtual void OnIdlePrefetch(int32_t direction, int32_t max_count) {}
+
   // Whether list uses platform component.
   virtual bool DisableListPlatformImplementation() const { return false; }
 

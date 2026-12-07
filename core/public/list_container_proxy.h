@@ -23,6 +23,8 @@ class LYNX_EXPORT ListContainerProxy {
 
   void ScrollStopped(int32_t tag);
 
+  void OnIdlePrefetch(int32_t tag, int32_t direction, int32_t max_count);
+
  private:
   ListEngineProxy* list_engine_proxy_;
 };

@@ -149,6 +149,7 @@ class ListElement : public Element, public tasm::ListNode {
   std::unique_ptr<pub::Value> ScrollBySync(double physical_delta,
                                            std::string* error);
   void ScrollStopped() override;
+  void OnIdlePrefetch(int32_t direction, int32_t max_count) override;
   // Enable Engine-owned scrolling for FLR lists in raw input mode. The host
   // applies the absolute offset projected by the Engine.
   void EnableEngineManagedScroll();

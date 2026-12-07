@@ -75,6 +75,7 @@ class LinearLayoutManager : public ListLayoutManager {
   void OnBatchLayoutChildren() override;
   void OnLayoutChildren(bool is_component_finished = false,
                         int component_index = -1) override;
+  void IdlePrefetch(int direction, int max_count) override;
 
  protected:
   std::optional<float> ScrollByDelta(float delta) override;

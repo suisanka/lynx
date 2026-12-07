@@ -534,6 +534,21 @@ void LynxEngine::ScrollStopped(int32_t tag) {
   }
 }
 
+void LynxEngine::OnListIdlePrefetch(int32_t tag, int32_t direction,
+                                    int32_t max_count) {
+  if (tasm_ == nullptr) {
+    return;
+  }
+  auto& client = tasm_->page_proxy()->element_manager();
+  if (client == nullptr) {
+    return;
+  }
+  lynx::tasm::Element* element = client->node_manager()->Get(tag);
+  if (element != nullptr) {
+    element->OnIdlePrefetch(direction, max_count);
+  }
+}
+
 std::unordered_map<std::string, std::string> LynxEngine::GetAllJsSource() {
   std::unordered_map<std::string, std::string> source;
   tasm_->GetDecodedJSSource(source);

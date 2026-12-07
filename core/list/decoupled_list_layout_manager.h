@@ -36,6 +36,7 @@ class ListLayoutManager {
                                 int component_index = -1) = 0;
   virtual void OnBatchLayoutChildren() {}
   virtual void PreloadSection() {}
+  virtual void IdlePrefetch(int direction, int max_count) {}
 
   void InitLayoutManager(ListChildrenHelper* list_children_helper,
                          Orientation list_orientation);
@@ -179,6 +180,12 @@ class ListLayoutManager {
   void OnPrepareForLayoutChildren();
   void HandleLayoutOrScrollResult(bool is_layout);
   void RecycleRemovedItemHolders();
+  bool IsItemHolderIdlePrefetched(const ItemHolder* item_holder) const;
+  void ClearIdlePrefetchRange() {
+    idle_prefetch_direction_ = 0;
+    idle_prefetch_min_index_ = kInvalidIndex;
+    idle_prefetch_max_index_ = kInvalidIndex;
+  }
 
  private:
   bool UpdateStickyItemsInternal(int& layout_changed_position,
@@ -199,6 +206,10 @@ class ListLayoutManager {
   float cross_axis_gap_{0.f};
   int preload_buffer_count_{0};
   bool enable_preload_section_{false};
+  static constexpr int kMaxIdlePrefetchCount = 2;
+  int idle_prefetch_direction_{0};
+  int idle_prefetch_min_index_{kInvalidIndex};
+  int idle_prefetch_max_index_{kInvalidIndex};
   std::unique_ptr<ListAnchorManager> list_anchor_manager_;
   std::unique_ptr<ListOrientationHelper> list_orientation_helper_;
   ListContainerImpl* list_container_{nullptr};

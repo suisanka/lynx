@@ -50,6 +50,7 @@ class ListMediator : public lynx::list::ElementDelegate {
   std::unique_ptr<pub::Value> ScrollBySync(float delta);
 
   void ScrollStopped();
+  void OnIdlePrefetch(int32_t direction, int32_t max_count);
   void EnableEngineManagedScroll();
   lynx::list::ListScrollResult ScrollByDelta(float delta);
   lynx::list::ListScrollState ScrollToItem(int index, float offset);

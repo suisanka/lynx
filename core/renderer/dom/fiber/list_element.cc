@@ -946,6 +946,12 @@ void ListElement::ScrollStopped() {
   }
 }
 
+void ListElement::OnIdlePrefetch(int32_t direction, int32_t max_count) {
+  if (UseNativeList()) {
+    list_mediator_->OnIdlePrefetch(direction, max_count);
+  }
+}
+
 void ListElement::EnableEngineManagedScroll() {
   if (engine_scroll_managed_ || !CanUseComposeScroll()) {
     return;

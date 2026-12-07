@@ -21,6 +21,9 @@ class ListEngineProxy {
                                 bool smooth) = 0;
 
   virtual void ScrollStopped(int32_t tag) = 0;
+
+  virtual void OnListIdlePrefetch(int32_t tag, int32_t direction,
+                                  int32_t max_count) {}
 };
 
 }  // namespace shell

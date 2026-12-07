@@ -1206,6 +1206,18 @@ void ListContainerImpl::ScrollStopped() {
   }
 }
 
+void ListContainerImpl::OnIdlePrefetch(int direction, int max_count) {
+  if (!list_layout_manager_ || compose_scroll_managed_ ||
+      !has_completed_first_layout_ || intercept_depth_ != 0 ||
+      synchronous_scroll_active_ || enable_batch_render_ ||
+      enable_insert_platform_view_operation_ || direction == 0 ||
+      max_count <= 0) {
+    return;
+  }
+  should_flush_finish_layout_ = false;
+  list_layout_manager_->IdlePrefetch(direction, max_count);
+}
+
 void ListContainerImpl::OnAttachedToElementManager() {
   physical_pixels_per_layout_unit_ =
       list_delegate_->GetPhysicalPixelsPerLayoutUnit();

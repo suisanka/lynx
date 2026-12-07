@@ -34,6 +34,16 @@ public class ListContainerProxy {
     }
   }
 
+  public void onIdlePrefetch(int sign, int direction, int maxCount) {
+    if (mNativeContainerPtr != 0) {
+      nativeOnIdlePrefetch(mNativeContainerPtr, sign, direction, maxCount);
+    }
+  }
+
+  public boolean isIdlePrefetchEnabled() {
+    return mNativeContainerPtr != 0 && nativeIsIdlePrefetchEnabled();
+  }
+
   public void destroy() {
     if (mNativeContainerPtr != 0) {
       nativeDestroy(mNativeContainerPtr);
@@ -53,6 +63,10 @@ public class ListContainerProxy {
       long ptr, int sign, int position, float offset, int align, boolean smooth);
 
   private native void nativeScrollStopped(long ptr, int sign);
+
+  private native void nativeOnIdlePrefetch(long ptr, int sign, int direction, int maxCount);
+
+  private native boolean nativeIsIdlePrefetchEnabled();
 
   // release 'list_container_proxy' C++ object
   private native void nativeDestroy(long containerPtr);

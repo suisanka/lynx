@@ -24,6 +24,8 @@ class ListEngineProxyImpl : public ListEngineProxy {
   void ScrollToPosition(int32_t tag, int index, float offset, int align,
                         bool smooth) override;
   void ScrollStopped(int32_t tag) override;
+  void OnListIdlePrefetch(int32_t tag, int32_t direction,
+                          int32_t max_count) override;
 
  private:
   std::weak_ptr<LynxActor<shell::LynxEngine>> engine_actor_;

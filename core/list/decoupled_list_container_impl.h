@@ -70,6 +70,7 @@ class ListContainerImpl : public ContainerDelegate {
 
   std::unique_ptr<pub::Value> ScrollBySync(float delta) override;
   void ScrollStopped() override;
+  void OnIdlePrefetch(int direction, int max_count) override;
   void EnableEngineManagedScroll() override;
   ListScrollResult ScrollByDelta(float delta) override;
   ListScrollState ScrollToItem(int index, float offset) override;

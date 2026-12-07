@@ -5,6 +5,7 @@
 
 #include "core/base/thread/atomic_lifecycle.h"
 #include "core/public//list_container_proxy.h"
+#include "core/renderer/utils/lynx_env.h"
 #include "core/shell/lynx_shell.h"
 #include "platform/android/lynx_android/src/main/jni/gen/ListContainerProxy_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/ListContainerProxy_register_jni.h"
@@ -45,6 +46,20 @@ void ScrollStopped(JNIEnv *env, jobject jcaller, jlong ptr, jint sign) {
   auto container_proxy =
       reinterpret_cast<lynx::shell::ListContainerProxy *>(ptr);
   container_proxy->ScrollStopped(sign);
+}
+
+void OnIdlePrefetch(JNIEnv *env, jobject jcaller, jlong ptr, jint sign,
+                    jint direction, jint maxCount) {
+  auto container_proxy =
+      reinterpret_cast<lynx::shell::ListContainerProxy *>(ptr);
+  container_proxy->OnIdlePrefetch(sign, direction, maxCount);
+}
+
+jboolean IsIdlePrefetchEnabled(JNIEnv *env, jobject jcaller) {
+  return lynx::tasm::LynxEnv::GetInstance().GetBoolEnv(
+             "enable_list_idle_prefetch", true)
+             ? JNI_TRUE
+             : JNI_FALSE;
 }
 
 void Destroy(JNIEnv *env, jobject jcaller, jlong ptr) {

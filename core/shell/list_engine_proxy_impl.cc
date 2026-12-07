@@ -32,6 +32,15 @@ void ListEngineProxyImpl::ScrollStopped(int32_t tag) {
     engine_actor->Act([tag](auto& engine) { engine->ScrollStopped(tag); });
   }
 }
+
+void ListEngineProxyImpl::OnListIdlePrefetch(int32_t tag, int32_t direction,
+                                             int32_t max_count) {
+  if (auto engine_actor = engine_actor_.lock()) {
+    engine_actor->Act([tag, direction, max_count](auto& engine) {
+      engine->OnListIdlePrefetch(tag, direction, max_count);
+    });
+  }
+}
 }  // namespace shell
 
 }  // namespace lynx

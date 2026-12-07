@@ -26,6 +26,13 @@ void ListContainerProxy::ScrollStopped(int32_t tag) {
   }
 }
 
+void ListContainerProxy::OnIdlePrefetch(int32_t tag, int32_t direction,
+                                        int32_t max_count) {
+  if (list_engine_proxy_) {
+    list_engine_proxy_->OnListIdlePrefetch(tag, direction, max_count);
+  }
+}
+
 }  // namespace shell
 
 }  // namespace lynx

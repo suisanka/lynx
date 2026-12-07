@@ -235,13 +235,42 @@ void ListLayoutManager::ScrollToPosition(int index, float offset, int align,
 // finished to clear ListLayoutManager's related scrolling info.
 void ListLayoutManager::ScrollStopped() {
   DLIST_LOGI("[" << list_container_ << "] ScrollStopped");
+  ClearIdlePrefetchRange();
   list_anchor_manager_->ResetScrollInfo();
+}
+
+bool ListLayoutManager::IsItemHolderIdlePrefetched(
+    const ItemHolder* item_holder) const {
+  if (!item_holder || idle_prefetch_direction_ == 0 ||
+      idle_prefetch_min_index_ == kInvalidIndex ||
+      idle_prefetch_max_index_ == kInvalidIndex || !list_children_helper_) {
+    return false;
+  }
+  const int index = item_holder->index();
+  if (index < idle_prefetch_min_index_ || index > idle_prefetch_max_index_) {
+    return false;
+  }
+  const auto& on_screen = list_children_helper_->on_screen_children();
+  if (on_screen.empty()) {
+    return false;
+  }
+  if (idle_prefetch_direction_ > 0) {
+    const int last_visible = (*(on_screen.crbegin()))->index();
+    return index > last_visible &&
+           index <= last_visible + kMaxIdlePrefetchCount;
+  }
+  const int first_visible = (*(on_screen.cbegin()))->index();
+  return index < first_visible &&
+         index >= first_visible - kMaxIdlePrefetchCount;
 }
 
 // Determine whether the current ItemHolder needs to be recycled.
 bool ListLayoutManager::ShouldRecycleItemHolder(
     const ItemHolder* item_holder) const {
   if (!item_holder || !item_holder->recyclable() || !list_orientation_helper_) {
+    return false;
+  }
+  if (IsItemHolderIdlePrefetched(item_holder)) {
     return false;
   }
   return !ItemHolderVisibleInList(item_holder);
@@ -338,6 +367,7 @@ void ListLayoutManager::FlushScrollInfoToPlatformIfNeeded() {
 void ListLayoutManager::OnPrepareForLayoutChildren() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY,
               LIST_LAYOUT_MANAGER_PREPARE_FOR_LAYOUT_CHILDREN);
+  ClearIdlePrefetchRange();
   if (list_container_->use_new_update_animation()) {
     // Every normal LayoutManager entry point passes through this hook. Before
     // layout starts, the manager consumes the active transaction's PRE target

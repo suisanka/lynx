@@ -161,5 +161,72 @@ TEST_F(ListLayoutManagerTest,
   EXPECT_TRUE(mock_list_element_->last_scroll_info_scrolling_);
 }
 
+TEST_F(ListLayoutManagerTest, IdlePrefetchBindsRetainsAndRecyclesCleanly) {
+  InitLayoutAttrs("single", 1, "vertical", 0.f, 0.f, 300.f, 200.f);
+  InitFiberDataSource();
+
+  std::vector<std::unique_ptr<MockListItemElement>> items;
+  items.reserve(10);
+  for (int i = 0; i < 10; ++i) {
+    items.emplace_back(std::make_unique<MockListItemElement>(100 + i));
+    items.back()->width_ = 200.f;
+    items.back()->height_ = 100.f;
+  }
+  int bind_count = 0;
+  EXPECT_CALL(*mock_list_element_, ComponentAtIndex(_, _, _))
+      .WillRepeatedly([&](uint32_t index, int64_t operation_id, bool) {
+        ++bind_count;
+        auto option = std::make_shared<tasm::PipelineOptions>();
+        option->operation_id = operation_id;
+        option->has_layout = true;
+        list_container_impl_->FinishBindItemHolder(items[index].get(), option);
+        return true;
+      });
+  EXPECT_CALL(*mock_list_element_, EnqueueComponent(_)).WillRepeatedly(Return());
+
+  // Initial layout fills viewport [0, 300) -> indices 0, 1, 2.
+  auto options = std::make_shared<tasm::PipelineOptions>();
+  list_container_impl_->OnLayoutChildren(options);
+  EXPECT_EQ(bind_count, 3);
+  EXPECT_FLOAT_EQ(list_layout_manager_->content_offset(), 0.f);
+  EXPECT_FALSE(list_adapter_->IsFinishedBinding(
+      list_container_impl_->GetItemHolderForIndex(3)));
+  EXPECT_FALSE(list_adapter_->IsFinishedBinding(
+      list_container_impl_->GetItemHolderForIndex(4)));
+
+  // Idle prefetch forward (+1, 2) binds indices 3 and 4 without shifting offset.
+  list_container_impl_->OnIdlePrefetch(1, 2);
+  EXPECT_EQ(bind_count, 5);
+  EXPECT_FLOAT_EQ(list_layout_manager_->content_offset(), 0.f);
+  EXPECT_TRUE(list_adapter_->IsFinishedBinding(
+      list_container_impl_->GetItemHolderForIndex(3)));
+  EXPECT_TRUE(list_adapter_->IsFinishedBinding(
+      list_container_impl_->GetItemHolderForIndex(4)));
+
+  // Small scroll (50px) brings index 3 on-screen with 0 new binds and retains
+  // index 4 in the prefetch window (no thrash).
+  list_container_impl_->ScrollByPlatformContainer(0.f, 50.f, 0.f, 50.f);
+  EXPECT_EQ(bind_count, 5);
+  EXPECT_TRUE(list_adapter_->IsFinishedBinding(
+      list_container_impl_->GetItemHolderForIndex(3)));
+  EXPECT_TRUE(list_adapter_->IsFinishedBinding(
+      list_container_impl_->GetItemHolderForIndex(4)));
+
+  // Scrolling far past index 4 recycles stale prefetched holders cleanly.
+  list_container_impl_->ScrollByPlatformContainer(0.f, 600.f, 0.f, 600.f);
+  EXPECT_TRUE(list_adapter_->IsRecycled(
+      list_container_impl_->GetItemHolderForIndex(3)));
+  EXPECT_TRUE(list_adapter_->IsRecycled(
+      list_container_impl_->GetItemHolderForIndex(4)));
+
+  // Idle prefetch backward (-1, 1) binds index 5 without drifting offset.
+  const float offset_before_backward = list_layout_manager_->content_offset();
+  list_container_impl_->OnIdlePrefetch(-1, 1);
+  EXPECT_FLOAT_EQ(list_layout_manager_->content_offset(),
+                  offset_before_backward);
+  EXPECT_TRUE(list_adapter_->IsFinishedBinding(
+      list_container_impl_->GetItemHolderForIndex(5)));
+}
+
 }  // namespace list
 }  // namespace lynx

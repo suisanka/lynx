@@ -124,6 +124,13 @@ void ListMediator::ScrollStopped() {
   }
 }
 
+void ListMediator::OnIdlePrefetch(int32_t direction, int32_t max_count) {
+  if (list_container_delegate_ &&
+      LynxEnv::GetInstance().GetBoolEnv("enable_list_idle_prefetch", true)) {
+    list_container_delegate_->OnIdlePrefetch(direction, max_count);
+  }
+}
+
 void ListMediator::EnableEngineManagedScroll() {
   list_container_delegate_->EnableEngineManagedScroll();
 }

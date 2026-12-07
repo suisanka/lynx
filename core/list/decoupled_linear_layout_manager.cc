@@ -259,6 +259,132 @@ void LinearLayoutManager::PreloadSection() {
   }
 }
 
+void LinearLayoutManager::IdlePrefetch(int direction, int max_count) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, "ListContainer::OnIdlePrefetch", "direction",
+              direction, "max_count", max_count);
+  if (!list_container_ || !list_children_helper_ || !list_orientation_helper_ ||
+      span_count_ != 1 || ValidPreloadBufferCount() ||
+      enable_preload_section_ || direction == 0 || max_count <= 0) {
+    return;
+  }
+  const int data_count = list_container_->GetDataCount();
+  if (data_count <= 0) {
+    return;
+  }
+  const auto& on_screen_children = list_children_helper_->on_screen_children();
+  if (on_screen_children.empty()) {
+    return;
+  }
+  const ItemHolder* edge_holder = direction > 0
+                                      ? *(on_screen_children.crbegin())
+                                      : *(on_screen_children.cbegin());
+  if (!edge_holder) {
+    return;
+  }
+  const int step = direction > 0 ? 1 : -1;
+  const int clamped_count = std::min(max_count, kMaxIdlePrefetchCount);
+  const int start_index = edge_holder->index() + step;
+  if (start_index < 0 || start_index >= data_count) {
+    return;
+  }
+  const int target_index =
+      direction > 0 ? std::min(start_index + clamped_count - 1, data_count - 1)
+                    : std::max(start_index - clamped_count + 1, 0);
+
+  ListAdapter* list_adapter = list_container_->list_adapter();
+  bool needs_bind = false;
+  for (int i = start_index;
+       direction > 0 ? (i <= target_index) : (i >= target_index); i += step) {
+    ItemHolder* holder = list_container_->GetItemHolderForIndex(i);
+    if (holder &&
+        (list_adapter->IsDirty(holder) || list_adapter->IsRecycled(holder))) {
+      needs_bind = true;
+      break;
+    }
+  }
+  if (!needs_bind) {
+    idle_prefetch_direction_ = step;
+    idle_prefetch_min_index_ = std::min(start_index, target_index);
+    idle_prefetch_max_index_ = std::max(start_index, target_index);
+    return;
+  }
+
+  list_container_->StartInterceptListElementUpdated();
+
+  ListAnchorManager::AnchorInfo anchor_info;
+  UpdateScrollAnchorInfo(anchor_info, on_screen_children, content_offset_);
+  const float previous_content_offset = content_offset_;
+  bool size_changed = false;
+  bool any_bound = false;
+
+  for (int i = start_index;
+       direction > 0 ? (i <= target_index) : (i >= target_index); i += step) {
+    ItemHolder* holder = list_container_->GetItemHolderForIndex(i);
+    if (!holder ||
+        (!list_adapter->IsDirty(holder) && !list_adapter->IsRecycled(holder))) {
+      continue;
+    }
+    const float old_size =
+        list_orientation_helper_->GetDecoratedMeasurement(holder);
+    const float old_margin =
+        list_orientation_helper_->GetItemHolderMainMargin(holder);
+    if (list_adapter->BindItemHolder(holder, i, false)) {
+      any_bound = true;
+      if (base::FloatsNotEqual(
+              old_size,
+              list_orientation_helper_->GetDecoratedMeasurement(holder)) ||
+          base::FloatsNotEqual(
+              old_margin,
+              list_orientation_helper_->GetItemHolderMainMargin(holder))) {
+        size_changed = true;
+      }
+    }
+  }
+
+  if (any_bound) {
+    idle_prefetch_direction_ = step;
+    idle_prefetch_min_index_ = std::min(start_index, target_index);
+    idle_prefetch_max_index_ = std::max(start_index, target_index);
+
+    if (size_changed) {
+      LayoutInvalidItemHolder(std::min(start_index, target_index));
+      content_size_ = GetTargetContentSize();
+      if (anchor_info.valid_) {
+        list_anchor_manager_->AdjustContentOffsetWithAnchor(anchor_info,
+                                                            content_offset_);
+      }
+      FlushContentSizeAndOffsetToPlatform(previous_content_offset, false);
+      last_content_offset_ = content_offset_;
+    }
+
+    if (size_changed &&
+        (direction < 0 ||
+         base::FloatsNotEqual(content_offset_, previous_content_offset))) {
+      list_children_helper_->ForEachChild(
+          list_children_helper_->attached_children(),
+          [this, list_adapter](ItemHolder* item_holder) {
+            item_holder->UpdateLayoutToPlatform(
+                content_size_, GetWidth(),
+                list_adapter->GetItemElementDelegate(item_holder));
+            return false;
+          });
+    } else {
+      for (int i = start_index;
+           direction > 0 ? (i <= target_index) : (i >= target_index);
+           i += step) {
+        ItemHolder* holder = list_container_->GetItemHolderForIndex(i);
+        if (holder) {
+          holder->UpdateLayoutToPlatform(
+              content_size_, GetWidth(),
+              list_adapter->GetItemElementDelegate(holder));
+        }
+      }
+    }
+    list_container_->FlushPatching();
+  }
+  list_container_->StopInterceptListElementUpdated();
+}
+
 /**
  * @description: The main linear layout fill steps are as follows:
  *

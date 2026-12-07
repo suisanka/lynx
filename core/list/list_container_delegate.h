@@ -57,6 +57,7 @@ class ContainerDelegate {
   }
 
   virtual void ScrollStopped() = 0;
+  virtual void OnIdlePrefetch(int direction, int max_count) {}
   virtual void EnableInsertPlatformView() = 0;
   virtual void OnNextFrame() = 0;
   virtual void SetEnableParallelElement(bool enable_parallel_element) = 0;

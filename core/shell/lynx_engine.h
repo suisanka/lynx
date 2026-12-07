@@ -206,6 +206,8 @@ class LynxEngine {
 
   void ScrollStopped(int32_t tag);
 
+  void OnListIdlePrefetch(int32_t tag, int32_t direction, int32_t max_count);
+
   std::unordered_map<std::string, std::string> GetAllJsSource();
 
   int32_t GetLynxElementRootSign();

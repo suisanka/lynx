@@ -7,6 +7,9 @@ package com.lynx.tasm.behavior.ui.list.container;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.os.SystemClock;
+import android.os.Trace;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -80,6 +83,18 @@ public class ListContainerView extends NestedScrollContainerView
   private boolean mInNonTouchNestedScroll = false;
   private float mMaxFlingDistanceRatio = -1;
   private Renderer mRenderer;
+  private static final long MIN_IDLE_PREFETCH_BUDGET_NS = 4_000_000L;
+  private static final int IDLE_PREFETCH_COUNT = 2;
+  private Boolean mIdlePrefetchEnabled = null;
+  private long mFrameIntervalNs = 0L;
+  private boolean mIdlePrefetchPosted = false;
+  private int mPendingPrefetchDirection = 0;
+  private final Runnable mIdlePrefetchRunnable = new Runnable() {
+    @Override
+    public void run() {
+      runIdlePrefetch();
+    }
+  };
 
   public ListContainerView(@NonNull Context context, UIListContainer uiListContainer) {
     super(context);
@@ -148,6 +163,7 @@ public class ListContainerView extends NestedScrollContainerView
   protected void onDetachedFromWindow() {
     LLog.i(TAG,
         "onDetachedFromWindow: this.hashCode=" + this.hashCode() + ", ui = " + mUiListContainer);
+    cancelIdlePrefetch();
     if (isDeferChildMutationInDrawEnabled()) {
       removeOnPreDrawListenerIfNeeded();
     }
@@ -557,6 +573,12 @@ public class ListContainerView extends NestedScrollContainerView
       }
       // double check
       if (mUiListContainer != null) {
+        int scrollDelta = mIsVertical
+            ? (t - oldt)
+            : (mPreviousOffsetX - (mUiListContainer.isRtl() ? contentOffsetXRTL(oldl) : oldl));
+        if (scrollDelta != 0) {
+          scheduleIdlePrefetch(scrollDelta > 0 ? 1 : -1);
+        }
         // update sticky starts and ends
         mUiListContainer.updateStickyStarts();
         mUiListContainer.updateStickyEnds();
@@ -567,6 +589,79 @@ public class ListContainerView extends NestedScrollContainerView
         }
       }
     }
+  }
+
+  private void scheduleIdlePrefetch(int direction) {
+    if (mUiListContainer == null || mComposeScrollManaged || !isAttachedToWindow()) {
+      return;
+    }
+    ListContainerProxy proxy = mUiListContainer.getListContainerProxy();
+    if (proxy == null) {
+      return;
+    }
+    if (mIdlePrefetchEnabled == null) {
+      mIdlePrefetchEnabled = proxy.isIdlePrefetchEnabled();
+    }
+    if (!mIdlePrefetchEnabled) {
+      return;
+    }
+    mPendingPrefetchDirection = direction;
+    if (!mIdlePrefetchPosted) {
+      mIdlePrefetchPosted = true;
+      post(mIdlePrefetchRunnable);
+    }
+  }
+
+  private void runIdlePrefetch() {
+    mIdlePrefetchPosted = false;
+    int direction = mPendingPrefetchDirection;
+    mPendingPrefetchDirection = 0;
+    if (direction == 0 || mUiListContainer == null || mComposeScrollManaged
+        || !isAttachedToWindow()) {
+      return;
+    }
+    ListContainerProxy proxy = mUiListContainer.getListContainerProxy();
+    if (proxy == null || !Boolean.TRUE.equals(mIdlePrefetchEnabled)) {
+      return;
+    }
+    long drawingTimeMs = getDrawingTime();
+    long nowMs = SystemClock.uptimeMillis();
+    if (drawingTimeMs > 0 && nowMs >= drawingTimeMs) {
+      long elapsedMs = nowMs - drawingTimeMs;
+      if (elapsedMs < 100
+          && (getFrameIntervalNanos() - elapsedMs * 1_000_000L) < MIN_IDLE_PREFETCH_BUDGET_NS) {
+        return;
+      }
+    }
+    Trace.beginSection("Volta::ListIdlePrefetch");
+    try {
+      proxy.onIdlePrefetch(mUiListContainer.getSign(), direction, IDLE_PREFETCH_COUNT);
+    } finally {
+      Trace.endSection();
+    }
+  }
+
+  private void cancelIdlePrefetch() {
+    if (mIdlePrefetchPosted) {
+      removeCallbacks(mIdlePrefetchRunnable);
+      mIdlePrefetchPosted = false;
+    }
+    mPendingPrefetchDirection = 0;
+  }
+
+  private long getFrameIntervalNanos() {
+    if (mFrameIntervalNs <= 0L) {
+      float refreshRate = 60.f;
+      Display display = getDisplay();
+      if (display != null) {
+        float rate = display.getRefreshRate();
+        if (rate >= 30.f && rate <= 240.f) {
+          refreshRate = rate;
+        }
+      }
+      mFrameIntervalNs = (long) (1_000_000_000.0 / refreshRate);
+    }
+    return mFrameIntervalNs;
   }
 
   void publishChildTreeState(View child, boolean isOnTree) {
@@ -645,6 +740,7 @@ public class ListContainerView extends NestedScrollContainerView
     TraceEvent.beginSection(TraceEventDef.LIST_CONTAINER_VIEW_DESTORY);
     // Stop any ongoing scroll animations from the parent class.
     stopFling();
+    cancelIdlePrefetch();
     clearDrawTraversalState();
     mDrawChildHook = null;
     mUiListContainer = null;
