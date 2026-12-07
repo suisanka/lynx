@@ -250,6 +250,7 @@ public class TextAttributes {
     result = result * prime + mTextAlign;
     result = result * prime + mTextVerticalAlign;
     result = result * prime + mFontWeight;
+    result = result * prime + mFontStyle;
     result = result * prime + mWhiteSpace;
     result = result * prime + mTextOverflow;
     result = result * prime + Float.floatToIntBits(mLineHeight);
@@ -277,7 +278,7 @@ public class TextAttributes {
     result = result * prime + Float.floatToIntBits(mAutoFontSizeMaxSize);
     result = result * prime + Float.floatToIntBits(mAutoFontSizeStepGranularity);
     result = result * prime
-        + (mAutoFontSizePresetSizes == null ? 0 : mAutoFontSizePresetSizes.hashCode());
+        + (mAutoFontSizePresetSizes == null ? 0 : Arrays.hashCode(mAutoFontSizePresetSizes));
     result =
         result * prime + (mAutoFontSizeLineRanges == null ? 0 : mAutoFontSizeLineRanges.hashCode());
     result = result * prime + mTextSingleLineVerticalAlign;

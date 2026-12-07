@@ -8,7 +8,7 @@ import com.lynx.tasm.behavior.LynxContext;
 
 public class TextRendererCache {
   private LruCache<TextRendererKey, TextRenderer> mCache;
-  private static final int MAX_SIZE = 500;
+  private static final int MAX_SIZE = 1024;
 
   private static class Holder {
     private static TextRendererCache cache = new TextRendererCache();

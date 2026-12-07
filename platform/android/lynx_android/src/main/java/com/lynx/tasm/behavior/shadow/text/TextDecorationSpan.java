@@ -26,4 +26,27 @@ public class TextDecorationSpan extends CharacterStyle {
 
   @Override
   public void updateDrawState(TextPaint textPaint) {}
+
+  @Override
+  public boolean equals(Object o) {
+    if (this == o) {
+      return true;
+    }
+    if (!(o instanceof TextDecorationSpan)) {
+      return false;
+    }
+    TextDecorationSpan other = (TextDecorationSpan) o;
+    return mUnderline == other.mUnderline && mLineThrough == other.mLineThrough
+        && mTextDecorationStyle == other.mTextDecorationStyle
+        && mTextDecorationColor == other.mTextDecorationColor;
+  }
+
+  @Override
+  public int hashCode() {
+    int result = (mUnderline ? 1 : 0);
+    result = 31 * result + (mLineThrough ? 1 : 0);
+    result = 31 * result + mTextDecorationStyle;
+    result = 31 * result + mTextDecorationColor;
+    return result;
+  }
 }

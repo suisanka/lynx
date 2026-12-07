@@ -92,8 +92,11 @@ public class TextRendererKey {
     if (!(o instanceof TextRendererKey))
       return false;
     TextRendererKey key = (TextRendererKey) o;
+    boolean widthEqual = widthMode == MeasureMode.UNDEFINED || Float.compare(width, key.width) == 0;
+    boolean heightEqual =
+        heightMode == MeasureMode.UNDEFINED || Float.compare(height, key.height) == 0;
     return mBaseKey.equals(key.mBaseKey) && widthMode == key.widthMode
-        && heightMode == key.heightMode && width == key.width && height == key.height
+        && heightMode == key.heightMode && widthEqual && heightEqual
         && wordBreakStrategy == key.wordBreakStrategy
         && enableTailColorConvert == key.enableTailColorConvert
         && mEnabledTextRefactor == key.mEnabledTextRefactor
@@ -106,8 +109,10 @@ public class TextRendererKey {
     int result = mBaseKey.hashCode();
     result = result * prime + widthMode.hashCode();
     result = result * prime + heightMode.hashCode();
-    result = result * prime + Float.floatToIntBits(width);
-    result = result * prime + Float.floatToIntBits(height);
+    result =
+        result * prime + (widthMode == MeasureMode.UNDEFINED ? 0 : Float.floatToIntBits(width));
+    result =
+        result * prime + (heightMode == MeasureMode.UNDEFINED ? 0 : Float.floatToIntBits(height));
     result = result * prime + wordBreakStrategy;
     result = result * prime + (enableTailColorConvert ? 1 : 0);
     result = result * prime + (mEnabledTextRefactor ? 1 : 0);

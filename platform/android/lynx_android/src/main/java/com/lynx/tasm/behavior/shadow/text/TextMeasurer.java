@@ -845,9 +845,9 @@ public class TextMeasurer {
 
   private TextRenderer buildRenderer(CharSequence text, TextAttributes attributes, float width,
       MeasureMode widthMode, float height, MeasureMode heightMode) {
-    return new TextRenderer(mContext,
-        new TextRendererKey(
-            text, attributes, widthMode, heightMode, width, height, 0, false, true, true));
+    TextRendererKey key = new TextRendererKey(text, attributes, widthMode, heightMode, width,
+        height, 0, false, true, mContext.isTextBoringLayoutEnabled());
+    return TextRendererCache.cache().getRenderer(mContext, key);
   }
 
   private boolean needSetLineHeightSpan(TextAttributes attributes) {

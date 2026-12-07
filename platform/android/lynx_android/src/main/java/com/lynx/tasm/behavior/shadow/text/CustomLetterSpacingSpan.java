@@ -45,4 +45,21 @@ public class CustomLetterSpacingSpan extends MetricAffectingSpan {
       paint.setLetterSpacing(mLetterSpacing / paint.getTextSize());
     }
   }
+
+  @Override
+  public boolean equals(Object o) {
+    if (this == o) {
+      return true;
+    }
+    if (!(o instanceof CustomLetterSpacingSpan)) {
+      return false;
+    }
+    CustomLetterSpacingSpan other = (CustomLetterSpacingSpan) o;
+    return Float.compare(mLetterSpacing, other.mLetterSpacing) == 0;
+  }
+
+  @Override
+  public int hashCode() {
+    return Float.floatToIntBits(mLetterSpacing);
+  }
 }

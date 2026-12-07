@@ -219,10 +219,21 @@ public class TextRenderer {
     }
 
     BoringLayout.Metrics metrics = null;
-    if (canUseBoringLayout((SpannableStringBuilder) textContext.mSpan)) {
+    SpannableStringBuilder spanBuilder = (SpannableStringBuilder) textContext.mSpan;
+    if (canUseBoringLayout(spanBuilder)) {
       metrics = BoringLayout.isBoring(textContext.mSpan, textContext.mTextPaint);
       if (metrics != null) {
         mTextLayout = generateBoringLayout(textContext, alignment, metrics);
+      }
+    } else if (canTrySingleLineBoringLayout(spanBuilder, textContext)) {
+      BoringLayout.Metrics candidate =
+          BoringLayout.isBoring(textContext.mSpan, textContext.mTextPaint);
+      int desiredWidthPx = (int) Math.floor(textContext.mDesiredWidth);
+      if (candidate != null && desiredWidthPx >= 0 && candidate.width <= desiredWidthPx) {
+        metrics = candidate;
+        mTextLayout = BoringLayout.make(textContext.mSpan, textContext.mTextPaint, desiredWidthPx,
+            alignment, SPACING_MULT, mKey.getAttributes().mLineSpacing, metrics,
+            mKey.getAttributes().isIncludePadding());
       }
     }
     if (metrics == null) {
@@ -297,6 +308,23 @@ public class TextRenderer {
     }
     // Max width cache invalidation
     mCacheMaxWidth = -1.f;
+  }
+
+  private boolean canTrySingleLineBoringLayout(
+      SpannableStringBuilder span, TextContextDescriptor textContext) {
+    if (!mKey.mEnableTextBoringLayout || span.length() > 128) {
+      return false;
+    }
+    TextAttributes attrs = mKey.getAttributes();
+    if (attrs.hasInlineViewSpan() || attrs.hasImageSpan() || attrs.mDirection == DIRECTION_RTL
+        || attrs.mFirstCharacterRTLState == FIRST_CHAR_RTL_STATE_RTL
+        || attrs.mTextAlign == StyleConstants.TEXTALIGN_JUSTIFY || attrs.getHyphen()
+        || textContext.mDesiredWidth < 0.f) {
+      return false;
+    }
+    return span.length() == 0
+        || (span.getSpans(0, span.length(), CustomBaselineShiftSpan.class).length == 0
+            && span.getSpans(0, span.length(), InlineTextBaselineShiftSpan.class).length == 0);
   }
 
   private boolean canUseBoringLayout(SpannableStringBuilder span) {
