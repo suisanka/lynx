@@ -120,9 +120,10 @@ jobs:
       - name: Build Core Android Runtime AARs (Release, noasan, trace=none)
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           cd "$GITHUB_WORKSPACE/lynx"
           source tools/envsetup.sh
+          set -u
           pushd platform/android
           ./gradlew \
             :LynxBase:assembleNoasanRelease \
@@ -284,9 +285,10 @@ jobs:
       - name: Build and run list_container_testset_exec
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           cd "$GITHUB_WORKSPACE/lynx"
           source tools/envsetup.sh
+          set -u
           gn gen out/Default --args='enable_lepusng_worklet=true enable_unittests=true enable_inspector=true enable_napi_binding=true use_flutter_cxx=false is_asan=false'
           ninja -C out/Default list_container_testset_exec
           ./out/Default/list_container_testset_exec
