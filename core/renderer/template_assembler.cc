@@ -3354,12 +3354,47 @@ void TemplateAssembler::SyncRecordIdToElementManager() {
 
 void TemplateAssembler::SetLepusEventListener(const std::string& name,
                                               const lepus::Value& listener) {
-  lepus_event_listeners_[name] = listener;
+  if (!listener.IsCallable()) {
+    return;
+  }
+  auto& listeners = lepus_event_listeners_[name];
+  for (const auto& existing : listeners) {
+    if (existing.IsEqual(listener)) {
+      return;
+    }
+  }
+  listeners.push_back(listener);
 }
 
 void TemplateAssembler::RemoveLepusEventListener(const std::string& name) {
   auto iter = lepus_event_listeners_.find(name);
   if (iter != lepus_event_listeners_.end()) {
+    lepus_event_listeners_.erase(iter);
+  }
+}
+
+void TemplateAssembler::RemoveLepusEventListener(const std::string& name,
+                                                 const lepus::Value& listener) {
+  if (listener.IsNil() || listener.IsUndefined()) {
+    RemoveLepusEventListener(name);
+    return;
+  }
+  auto iter = lepus_event_listeners_.find(name);
+  if (iter == lepus_event_listeners_.end()) {
+    return;
+  }
+  auto& listeners = iter->second;
+  size_t write_idx = 0;
+  for (size_t read_idx = 0; read_idx < listeners.size(); ++read_idx) {
+    if (!listeners[read_idx].IsEqual(listener)) {
+      if (write_idx != read_idx) {
+        listeners[write_idx] = std::move(listeners[read_idx]);
+      }
+      ++write_idx;
+    }
+  }
+  listeners.resize(write_idx);
+  if (listeners.empty()) {
     lepus_event_listeners_.erase(iter);
   }
 }
@@ -3392,11 +3427,17 @@ std::pair<ComponentMould*, std::string> TemplateAssembler::FindComponentMould(
 void TemplateAssembler::SendGlobalEventToLepus(const std::string& name,
                                                const lepus_value& params) {
   auto iter = lepus_event_listeners_.find(name);
-  if (iter == lepus_event_listeners_.end() || !iter->second.IsCallable()) {
+  if (iter == lepus_event_listeners_.end() || iter->second.empty()) {
     return;
   }
-  lepus::Value closure = iter->second;
-  TriggerLepusClosure(closure, params);
+  // Snapshot listeners so callbacks may safely add/remove listeners during
+  // dispatch without invalidating iteration.
+  std::vector<lepus::Value> listeners = iter->second;
+  for (const auto& closure : listeners) {
+    if (closure.IsCallable()) {
+      TriggerLepusClosure(closure, params);
+    }
+  }
 }
 
 void TemplateAssembler::TriggerEventBus(const std::string& name,

@@ -2512,6 +2512,25 @@ RENDERER_FUNCTION_CC(AddEventListener) {
   RETURN_UNDEFINED();
 }
 
+RENDERER_FUNCTION_CC(RemoveEventListener) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, REMOVE_EVENT_LISTENER);
+  CHECK_ARGC_GE(RemoveEventListener, 1);
+  CONVERT_ARG_AND_CHECK(arg0, 0, String, RemoveEventListener);
+  auto* tasm = GET_TASM_POINTER();
+  if (ARGC() < 2) {
+    tasm->RemoveLepusEventListener(arg0->StdString());
+  } else {
+    CONVERT_ARG(arg1, 1);
+    if (arg1->IsNil() || arg1->IsUndefined()) {
+      tasm->RemoveLepusEventListener(arg0->StdString());
+    } else {
+      CONVERT_ARG_AND_CHECK(callable, 1, Callable, RemoveEventListener);
+      tasm->RemoveLepusEventListener(arg0->StdString(), *callable);
+    }
+  }
+  RETURN_UNDEFINED();
+}
+
 RENDERER_FUNCTION_CC(ReFlushPage) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, RE_FLUSH_PAGE);
   auto* tasm = GET_TASM_POINTER();

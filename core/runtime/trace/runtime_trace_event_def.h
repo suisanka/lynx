@@ -727,6 +727,12 @@ inline constexpr const char* const REGISTER_DATA_PROCESSOR =
  */
 inline constexpr const char* const ADD_EVENT_LISTENER = "AddEventListener";
 /**
+ * @trace_description: Remove an event listener binding from the
+ * runtime/component.
+ */
+inline constexpr const char* const REMOVE_EVENT_LISTENER =
+    "RemoveEventListener";
+/**
  * @trace_description: Re-flush the page render pipeline (force refresh).
  */
 inline constexpr const char* const RE_FLUSH_PAGE = "ReFlushPage";

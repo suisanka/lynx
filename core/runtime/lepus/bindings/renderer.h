@@ -114,6 +114,8 @@ constexpr static const char* kCFuncThemedLangTranslation = "_sysLang";
 constexpr static const char* kCFuncRegisterDataProcessor =
     "registerDataProcessor";
 constexpr static const char* kCFuncAddEventListener = "_AddEventListener";
+constexpr static const char* kCFuncRemoveEventListener =
+    "_RemoveEventListener";
 constexpr static const char* kCFuncSendGlobalEvent = "_SendGlobalEvent";
 
 // Element Worklet

@@ -783,6 +783,8 @@ class TemplateAssembler final : public TemplateEntryHolder,
   void SetLepusEventListener(const std::string& name,
                              const lepus::Value& listener);
   void RemoveLepusEventListener(const std::string& name);
+  void RemoveLepusEventListener(const std::string& name,
+                                const lepus::Value& listener);
 
   void SendGlobalEventToLepus(const std::string& name,
                               const lepus_value& params);
@@ -1089,7 +1091,8 @@ class TemplateAssembler final : public TemplateEntryHolder,
   size_t source_size_;
 
   float font_scale_;
-  std::unordered_map<std::string, lepus::Value> lepus_event_listeners_;
+  std::unordered_map<std::string, std::vector<lepus::Value>>
+      lepus_event_listeners_;
 
   std::shared_ptr<lepus::InspectorLepusObserver> lepus_observer_;
   std::shared_ptr<InspectorCommonObserver> inspector_common_observer_;

@@ -54,6 +54,7 @@
   V(ThemedLanguageTranslation)          \
   V(SetContextData)                     \
   V(AddEventListener)                   \
+  V(RemoveEventListener)                \
   V(I18nResourceTranslation)            \
   V(ReFlushPage)                        \
   V(SetComponent)                       \

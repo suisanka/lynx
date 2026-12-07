@@ -319,6 +319,7 @@ const runtime::RenderBindingFunction* Renderer::GetBuiltinFunctionsForRadon(
       /* 109 */ {kClearTimeInterval, &RendererFunctions::ClearTimeInterval, true, true},
       /* 110 */ {kRequestAnimationFrame, &RendererFunctions::RequestAnimationFrame, true, true},
       /* 111 */ {kCancelAnimationFrame, &RendererFunctions::CancelAnimationFrame, true, true},
+      /* 112 */ {kCFuncRemoveEventListener, &RendererFunctions::RemoveEventListener, true, true},
   };
   // clang-format on
   size = sizeof(kFuncs) / sizeof(kFuncs[0]);
@@ -486,6 +487,7 @@ const runtime::RenderBindingFunction* Renderer::GetBuiltinFunctionsForFiber(
     /* 150 */ {kCFunctionGetComposeMountElement, &RendererFunctions::FiberGetComposeMountElement, true, true},
     /* 151 */ {kCFunctionGetComposeContentElement, &RendererFunctions::FiberGetComposeContentElement, true, true},
     /* 152 */ {kCFunctionQueryLayoutCoordinates, &RendererFunctions::FiberQueryLayoutCoordinates, false, true},
+    /* 153 */ {kCFuncRemoveEventListener, &RendererFunctions::RemoveEventListener, true, true},
   };
   // clang-format on
   size = sizeof(kFuncs) / sizeof(kFuncs[0]);
