@@ -15,6 +15,7 @@
 #include "core/event/custom_event.h"
 #include "core/event/event.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_exposure.h"
+#include "core/renderer/dom/fragment/event/platform_input_event.h"
 #include "core/renderer/dom/fragment/event/platform_position_change_observer.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
@@ -255,7 +256,25 @@ void NativePaintingCtxPlatformRef::UpdateEventInfo(bool has_touch_pseudo) {
 bool NativePaintingCtxPlatformRef::DispatchPlatformInputEvent(
     int int_event_data[], float float_event_data[],
     int32_t event_target_root_id, int64_t time_stamp) {
-  auto event_target_tree = EnsureEventTargetTree(event_target_root_id);
+  // Avoid synchronous full event-target tree reconstruction during ongoing
+  // ACTION_MOVE gestures (e.g., while <list> scroll updates DisplayLists on
+  // every move frame). Reuse the existing tree when already built and refresh
+  // scroll offsets; reconstruct on ACTION_DOWN / UP / CANCEL or when missing.
+  fml::RefPtr<PlatformEventTarget> event_target_tree;
+  const bool is_pointer_move =
+      int_event_data != nullptr &&
+      int_event_data[0] == PlatformInputEvent::kPointerEvent &&
+      int_event_data[1] == 2;
+  if (is_pointer_move) {
+    event_target_tree =
+        event_target_helper_->GetEventRootTree(event_target_root_id);
+    if (event_target_tree != nullptr) {
+      event_target_helper_->RefreshScrollOffsets(event_target_tree);
+    }
+  }
+  if (event_target_tree == nullptr) {
+    event_target_tree = EnsureEventTargetTree(event_target_root_id);
+  }
   if (event_target_tree == nullptr) {
     return false;
   }

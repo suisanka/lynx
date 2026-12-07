@@ -46,7 +46,7 @@ void TextFragmentBehavior::CreatePlatformRenderer(
 
 void TextFragmentBehavior::OnUpdateLayout(
     const LayoutInfoForDraw& layout_result) {
-  if (painting_context_ && fragment_) {
+  if (painting_context_ && fragment_ && text_bundle_ != 0) {
     painting_context_->UpdateTextBundle(fragment_->id(), text_bundle_);
   }
   DispatchLayoutEvent(layout_result);
