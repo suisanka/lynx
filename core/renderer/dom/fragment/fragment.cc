@@ -68,11 +68,18 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
 
   // Layer properties and scoped clips need their own platform layer.
   // Other content callbacks can draw into the ancestor's display list.
+  // List items are backed by IRendererHost (ComponentView -> AndroidView), so
+  // their pure <view>/<text>/<image> direct children can flatten into the
+  // list-item DisplayList instead of creating extra native AndroidViews.
+  const bool is_direct_child_of_list_item =
+      element()->parent() != nullptr && element()->parent()->is_list_item();
+  const bool is_direct_child_of_compatible_component =
+      element()->is_direct_child_of_compatible_component() &&
+      !is_direct_child_of_list_item;
   const bool custom_draw_requires_layer =
       custom_draw_handler_ && custom_draw_handler_->RequiresLayer();
   const bool can_flatten_without_platform_renderer =
-      (!element()->is_page() &&
-       !element()->is_direct_child_of_compatible_component() &&
+      (!element()->is_page() && !is_direct_child_of_compatible_component &&
        (element()->is_text() || element()->is_image() || element()->is_view() ||
         element()->is_component())) &&
       element()->TendToFlatten() && !custom_draw_requires_layer &&
@@ -104,7 +111,7 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
   init_config.fragment_parent_id =
       element_parent != nullptr ? element_parent->impl_id() : -1;
   init_config.is_direct_child_of_compatible_component =
-      element()->is_direct_child_of_compatible_component();
+      is_direct_child_of_compatible_component;
 
   behavior_->CreatePlatformRenderer(init_data, init_config);
   has_platform_renderer_ = true;
@@ -541,7 +548,9 @@ bool Fragment::ShouldSyncNativePlatformRenderer() const {
           // The list applies contentSize and contentOffset in NodeReady.
           behavior_->GetType() == PlatformRendererType::kList ||
           behavior_->GetType() == PlatformRendererType::kListItem ||
-          element()->is_direct_child_of_compatible_component());
+          (element()->is_direct_child_of_compatible_component() &&
+           !(element()->parent() != nullptr &&
+             element()->parent()->is_list_item())));
 }
 
 void Fragment::OnElementDestroying() {

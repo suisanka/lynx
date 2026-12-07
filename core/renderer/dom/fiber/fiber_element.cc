@@ -1045,7 +1045,8 @@ void Element::AttachToElementManager(
 void Element::OnNodeAdded(Element *child) {
   if (child != nullptr) {
     bool is_compatible_parent =
-        !is_page() && !is_view() && !is_text() && !is_image();
+        !is_page() && !is_view() && !is_text() && !is_image() &&
+        !is_list_item() && !GetTag().IsEquals(kElementListItemTag);
     if (is_wrapper() || is_component()) {
       is_compatible_parent = is_direct_child_of_compatible_component();
     }
