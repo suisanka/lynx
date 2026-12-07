@@ -52,30 +52,53 @@ using JSValueCircularArray = base::InlineVector<Object, 32>;
 // two never drift apart.
 class CircularDataChecker {
  public:
+  // Lazily stores either a preformatted property segment (or empty root) or a
+  // raw array index so integer indices avoid heap string formatting unless a
+  // circular reference is actually detected.
+  struct Segment {
+    enum class Kind : uint8_t { kLiteral, kIndex };
+
+    Segment() = default;
+    Segment(std::string literal_segment)
+        : kind(Kind::kLiteral), literal(std::move(literal_segment)) {}
+    static Segment FromIndex(size_t array_index) {
+      Segment seg;
+      seg.kind = Kind::kIndex;
+      seg.index = array_index;
+      return seg;
+    }
+
+    void AppendTo(std::string& out) const;
+
+    Kind kind = Kind::kLiteral;
+    size_t index = 0;
+    std::string literal;
+  };
+
   explicit CircularDataChecker(Runtime& runtime) : runtime_(runtime) {}
 
   // Builds the path segment for an object property key. Keys containing path
   // separators are quoted so the rendered path stays unambiguous.
   static std::string KeySegment(const std::string& key);
-  // Builds the path segment for an array index, e.g. `[2]`.
-  static std::string IndexSegment(size_t index);
+  // Builds a lazy path segment for an array index, formatted as `[2]` only if
+  // a circular reference is reported.
+  static Segment IndexSegment(size_t index);
 
   // Returns true and reports a JSI exception (once) if `object` is already one
   // of the ancestors on the current traversal path and circular-data check is
   // enabled (or unset). `segment` is the path segment used to reach `object`
   // from its parent (empty means the traversal root). `context` names the
   // conversion site, e.g. "ParseJSValue".
-  bool CheckAndReport(const Object& object, const std::string& segment,
+  bool CheckAndReport(const Object& object, const Segment& segment,
                       const char* context);
 
   // RAII helper that pushes one traversal step (the entered object plus the
   // segment used to reach it) and pops it on scope exit.
   class ScopedPath {
    public:
-    ScopedPath(CircularDataChecker& checker, Object object,
-               const std::string& segment)
+    ScopedPath(CircularDataChecker& checker, Object object, Segment segment)
         : checker_(checker) {
-      checker_.frames_.emplace_back(std::move(object), segment);
+      checker_.frames_.emplace_back(std::move(object), std::move(segment));
     }
     ~ScopedPath() { checker_.frames_.pop_back(); }
 
@@ -88,10 +111,10 @@ class CircularDataChecker {
 
  private:
   struct Frame {
-    Frame(Object object, std::string segment)
+    Frame(Object object, Segment segment)
         : object(std::move(object)), segment(std::move(segment)) {}
     Object object;
-    std::string segment;
+    Segment segment;
   };
 
   // Concatenation of every frame's segment, i.e. the path to the object that
@@ -109,7 +132,9 @@ std::optional<lepus_value> ParseJSValue(
     Runtime& runtime, const Value& value,
     JSIObjectWrapperManager* jsi_object_wrapper_manager,
     const std::string& jsi_object_group_id, const std::string& targetSDKVersion,
-    CircularDataChecker& checker, const std::string& segment = std::string());
+    CircularDataChecker& checker,
+    const CircularDataChecker::Segment& segment =
+        CircularDataChecker::Segment());
 
 bool IsCircularJSObject(Runtime& runtime, const Object& object,
                         const JSValueCircularArray& pre_object_vector);

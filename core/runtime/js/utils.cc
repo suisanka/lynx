@@ -209,7 +209,8 @@ std::optional<lepus_value> ParseJSValue(
     Runtime& runtime, const Value& value,
     JSIObjectWrapperManager* jsi_object_wrapper_manager,
     const std::string& jsi_object_group_id, const std::string& targetSDKVersion,
-    CircularDataChecker& checker, const std::string& segment) {
+    CircularDataChecker& checker,
+    const CircularDataChecker::Segment& segment) {
   Scope scope(runtime);
   if (value.isNull()) {
     return lepus::Value();
@@ -248,14 +249,29 @@ std::optional<lepus_value> ParseJSValue(
         if (!item_opt) {
           return std::optional<lepus_value>();
         }
-        auto value_opt = ParseJSValue(
-            runtime, *item_opt, jsi_object_wrapper_manager, jsi_object_group_id,
-            targetSDKVersion, checker, CircularDataChecker::IndexSegment(i));
-        if (!value_opt) {
-          LOGE("Error happened in ParseJSValue, array index: " << i);
-          return std::optional<lepus_value>();
+        const Value& item = *item_opt;
+        if (item.isNumber()) {
+          lepus_array.get()->emplace_back(item.getNumber());
+        } else if (item.isString()) {
+          lepus_array.get()->emplace_back(item.getString(runtime).utf8(runtime));
+        } else if (item.isBool()) {
+          lepus_array.get()->emplace_back(item.getBool());
+        } else if (item.isNull()) {
+          lepus_array.get()->emplace_back();
+        } else if (item.isUndefined()) {
+          lepus::Value undef;
+          undef.SetUndefined();
+          lepus_array.get()->emplace_back(std::move(undef));
+        } else {
+          auto value_opt = ParseJSValue(
+              runtime, item, jsi_object_wrapper_manager, jsi_object_group_id,
+              targetSDKVersion, checker, CircularDataChecker::IndexSegment(i));
+          if (!value_opt) {
+            LOGE("Error happened in ParseJSValue, array index: " << i);
+            return std::optional<lepus_value>();
+          }
+          lepus_array.get()->emplace_back(std::move(*value_opt));
         }
-        lepus_array.get()->emplace_back(std::move(*value_opt));
       }
       return lepus::Value(std::move(lepus_array));
     } else if (obj.isFunction(runtime)) {
@@ -340,6 +356,16 @@ bool IsCircularJSObject(Runtime& runtime, const Object& object,
   return false;
 }
 
+void CircularDataChecker::Segment::AppendTo(std::string& out) const {
+  if (kind == Kind::kIndex) {
+    out.push_back('[');
+    out += std::to_string(index);
+    out.push_back(']');
+  } else {
+    out += literal;
+  }
+}
+
 std::string CircularDataChecker::KeySegment(const std::string& key) {
   // Quote keys that contain path separators so a key like "a.b" cannot be
   // confused with two nested keys "a" and "b" in the rendered path.
@@ -349,14 +375,14 @@ std::string CircularDataChecker::KeySegment(const std::string& key) {
   return std::string(".") + key;
 }
 
-std::string CircularDataChecker::IndexSegment(size_t index) {
-  return std::string("[") + std::to_string(index) + "]";
+CircularDataChecker::Segment CircularDataChecker::IndexSegment(size_t index) {
+  return Segment::FromIndex(index);
 }
 
 std::string CircularDataChecker::CurrentPath() const {
   std::string path;
   for (const auto& frame : frames_) {
-    path += frame.segment;
+    frame.segment.AppendTo(path);
   }
   return path;
 }
@@ -364,13 +390,13 @@ std::string CircularDataChecker::CurrentPath() const {
 std::string CircularDataChecker::PathUpTo(size_t index) const {
   std::string path;
   for (size_t i = 0; i <= index && i < frames_.size(); ++i) {
-    path += frames_[i].segment;
+    frames_[i].segment.AppendTo(path);
   }
   return path;
 }
 
 bool CircularDataChecker::CheckAndReport(const Object& object,
-                                         const std::string& segment,
+                                         const Segment& segment,
                                          const char* context) {
   if (!runtime_.IsEnableCircularDataCheck() &&
       !runtime_.IsCircularDataCheckUnset()) {
@@ -382,8 +408,10 @@ bool CircularDataChecker::CheckAndReport(const Object& object,
       // segment used to reach `object`; the ancestor it points back to is the
       // path up to the matching frame.
       std::string message = std::string("Find circular JS data in ") + context +
-                            ", path: " + CurrentPath() + segment +
-                            ", references: " + PathUpTo(i);
+                            ", path: " + CurrentPath();
+      segment.AppendTo(message);
+      message += ", references: ";
+      message += PathUpTo(i);
       runtime_.reportJSIException(BUILD_JSI_NATIVE_EXCEPTION(message));
       LOGE(message);
       return true;

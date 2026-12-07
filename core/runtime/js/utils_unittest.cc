@@ -720,6 +720,84 @@ function make() {
   rt.SetCircularDataCheckFlag(true);
 }
 
+TEST_P(UtilTests, ParseScalarArrayFastPathAndLazyIndexCircularPath) {
+  CircularDataChecker checker(rt);
+  const std::string jsi_object_group_id = "1";
+  auto jsi_object_wrapper_manager = std::make_shared<JSIObjectWrapperManager>();
+  const std::string target_sdk_version = LYNX_VERSION_2_3.ToString();
+
+  // Verify scalar-heavy flat arrays (numbers, strings, bools, null, undefined)
+  // preserve exact Lepus types and values through the inline scalar fast path.
+  js::Function make_flat = function(R"(
+function makeFlat() {
+  const out = [];
+  for (let i = 0; i < 64; ++i) {
+    out.push(i, "s" + i, i % 2 === 0, null, undefined);
+  }
+  return out;
+}
+)");
+  auto flat_opt = make_flat.call(rt);
+  ASSERT_TRUE(flat_opt.has_value());
+  auto parsed_flat =
+      ParseJSValue(rt, *flat_opt, jsi_object_wrapper_manager.get(),
+                   jsi_object_group_id, target_sdk_version, checker);
+  ASSERT_TRUE(parsed_flat.has_value());
+  ASSERT_TRUE(parsed_flat->IsArray());
+  auto arr = parsed_flat->Array();
+  ASSERT_EQ(arr->size(), 64u * 5u);
+  for (size_t i = 0; i < 64; ++i) {
+    size_t base = i * 5;
+    EXPECT_TRUE(arr->get(base).IsNumber());
+    EXPECT_DOUBLE_EQ(arr->get(base).Number(), static_cast<double>(i));
+    EXPECT_TRUE(arr->get(base + 1).IsString());
+    EXPECT_EQ(arr->get(base + 1).StdString(), "s" + std::to_string(i));
+    EXPECT_TRUE(arr->get(base + 2).IsBool());
+    EXPECT_EQ(arr->get(base + 2).Bool(), (i % 2) == 0);
+    EXPECT_TRUE(arr->get(base + 3).IsNil());
+    EXPECT_TRUE(arr->get(base + 4).IsUndefined());
+  }
+
+  // Verify symbol inside an array still fails cleanly on the fallback path.
+  js::Function make_with_symbol = function(R"(
+function makeWithSymbol() {
+  return [1, "ok", Symbol("bad")];
+}
+)");
+  auto sym_arr_opt = make_with_symbol.call(rt);
+  ASSERT_TRUE(sym_arr_opt.has_value());
+  auto parsed_sym =
+      ParseJSValue(rt, *sym_arr_opt, jsi_object_wrapper_manager.get(),
+                   jsi_object_group_id, target_sdk_version, checker);
+  EXPECT_FALSE(parsed_sym.has_value());
+
+  // Verify nested arrays with leading scalars still format exact `[i]` paths
+  // lazily when a circular reference is encountered.
+  js::Function make_nested_cycle = function(R"(
+function makeNestedCycle() {
+  const outer = [10, "hdr", true, null];
+  const inner = [1, 2, outer];
+  outer.push(inner);
+  return outer;
+}
+)");
+  auto cycle_opt = make_nested_cycle.call(rt);
+  ASSERT_TRUE(cycle_opt.has_value());
+  std::string reported_message;
+  EXPECT_CALL(*exception_handler_, OnJSIException(::testing::_))
+      .WillOnce([&reported_message](const JSIException& e) {
+        reported_message = e.message();
+      });
+  auto parsed_cycle =
+      ParseJSValue(rt, *cycle_opt, jsi_object_wrapper_manager.get(),
+                   jsi_object_group_id, target_sdk_version, checker);
+  EXPECT_FALSE(parsed_cycle.has_value());
+  EXPECT_NE(reported_message.find("Find circular JS data in ParseJSValue"),
+            std::string::npos);
+  EXPECT_NE(reported_message.find("path: [4][2]"), std::string::npos);
+  EXPECT_NE(reported_message.find("references: "), std::string::npos);
+}
+
 }  // namespace test
 }  // namespace js
 }  // namespace runtime
