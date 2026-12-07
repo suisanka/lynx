@@ -1241,10 +1241,16 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   @CalledByNative
   public void updateTextBundle(int sign, long textBundle) {
+    if (mDestroyed || textBundle == 0 || mContext == null || mContext.getTextService() == null) {
+      return;
+    }
     // Update the text layout bundle for the specified sign
     Page page = mContext.getTextService().createPage(textBundle);
     if (page != null) {
-      mExtraDatas.put(sign, page);
+      Object old = mExtraDatas.put(sign, page);
+      if (old instanceof Page && old != page) {
+        ((Page) old).destroy();
+      }
     }
   }
 
