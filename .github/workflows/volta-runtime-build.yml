@@ -42,6 +42,11 @@ on:
         required: false
         default: ''
         type: string
+      enable_lto:
+        description: 'Enable ThinLTO for liblynx.so (false by default for fast dev builds; auto-enabled when pgo_mode=use)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -81,7 +86,13 @@ jobs:
           echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
           echo "maven_version=${maven_version}" >> "$GITHUB_OUTPUT"
-          echo "Resolved release_tag=${release_tag}, maven_version=${maven_version}, abi_list=${{ inputs.abi_list }}"
+          if [ "${{ inputs.enable_lto }}" = "true" ] || [ "${{ inputs.pgo_mode }}" = "use" ]; then
+            resolved_lto="true"
+          else
+            resolved_lto="false"
+          fi
+          echo "enable_lto=${resolved_lto}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release_tag=${release_tag}, maven_version=${maven_version}, abi_list=${{ inputs.abi_list }}, enable_lto=${resolved_lto}"
 
       - name: Free runner disk space
         uses: ./lynx/.github/actions/free-android-disk
@@ -137,6 +148,9 @@ jobs:
         with:
           cache-backend: 'github'
 
+      - name: Setup sccache (GitHub Actions Cache)
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - name: Download PGO profile data (when pgo_mode=use)
         id: pgo
         shell: bash
@@ -181,6 +195,8 @@ jobs:
 
       - name: Build Core Android Runtime AARs (Release, noasan, trace=none)
         shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
         run: |
           set -eo pipefail
           cd "$GITHUB_WORKSPACE/lynx"
@@ -190,6 +206,15 @@ jobs:
           if [ -n "${{ steps.pgo.outputs.pgo_profile_path }}" ]; then
             PGO_ARGS+=("-PpgoProfile=${{ steps.pgo.outputs.pgo_profile_path }}")
           fi
+          COMMON_GRADLE_ARGS=(
+            -Penable_trace=none
+            -PabiList="${{ inputs.abi_list }}"
+            -PbuildLynxDebugSo
+            -Penable_lto="${{ steps.meta.outputs.enable_lto }}"
+            -PcompilerLauncher=sccache
+            "${PGO_ARGS[@]}"
+            --no-daemon
+          )
           pushd platform/android
           ./gradlew \
             :LynxBase:assembleNoasanRelease \
@@ -198,11 +223,7 @@ jobs:
             :ServiceAPI:assembleNoasanRelease \
             :LynxJSSDK:assembleNoasanRelease \
             :LynxAndroid:assembleNoasanRelease \
-            -Penable_trace=none \
-            -PabiList="${{ inputs.abi_list }}" \
-            -PbuildLynxDebugSo \
-            "${PGO_ARGS[@]}" \
-            --no-daemon
+            "${COMMON_GRADLE_ARGS[@]}"
           ./gradlew \
             :LynxBase:publishReleasePublicationToMavenRepository \
             :LynxGfx:publishReleasePublicationToMavenRepository \
@@ -212,12 +233,10 @@ jobs:
             :LynxAndroid:publishReleasePublicationToMavenRepository \
             -Pversion="${{ steps.meta.outputs.maven_version }}" \
             -PpublishOnlyBuilt=true \
-            -Penable_trace=none \
-            -PabiList="${{ inputs.abi_list }}" \
-            -PbuildLynxDebugSo \
-            "${PGO_ARGS[@]}" \
-            --no-daemon
+            "${COMMON_GRADLE_ARGS[@]}"
           popd
+          echo "=== sccache stats (android-runtime-aar) ==="
+          sccache --show-stats || true
 
       - name: Verify and package AARs + local Maven repo
         shell: bash
@@ -303,6 +322,7 @@ jobs:
               "abi_list": "${{ inputs.abi_list }}",
               "pgo_mode": "${{ steps.pgo.outputs.pgo_mode }}",
               "pgo_profile_tag": "${{ inputs.pgo_profile_tag }}",
+              "enable_lto": "${{ steps.meta.outputs.enable_lto }}",
               "release_tag": "${{ steps.meta.outputs.release_tag }}",
               "maven_version": "${{ steps.meta.outputs.maven_version }}",
               "files": files,
@@ -337,6 +357,7 @@ jobs:
           - Branch/Ref: \`${GITHUB_REF}\`
           - ABIs: \`${{ inputs.abi_list }}\`
           - PGO Mode: \`${{ steps.pgo.outputs.pgo_mode }}\` (profile: \`${{ inputs.pgo_profile_tag || 'none' }}\`)
+          - ThinLTO: \`${{ steps.meta.outputs.enable_lto }}\`
           - Maven Version: \`${MAVEN_VERSION}\`
           - Modules: \`lynx\`, \`lynx-jssdk\`, \`lynx-base\`, \`lynx-gfx\`, \`lynx-trace\`, \`service-api\`
           - Workflow Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
@@ -379,13 +400,24 @@ jobs:
         with:
           cache-backend: 'github'
 
+      - name: Setup sccache (GitHub Actions Cache)
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - name: Build and run list_container_testset_exec
         shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
         run: |
           set -eo pipefail
           cd "$GITHUB_WORKSPACE/lynx"
           source tools/envsetup.sh
           set -u
-          gn gen out/Default --args='enable_lepusng_worklet=true enable_unittests=true enable_inspector=true enable_napi_binding=true use_flutter_cxx=true is_asan=false'
+          GN_ARGS='enable_lepusng_worklet=true enable_unittests=true enable_inspector=true enable_napi_binding=true use_flutter_cxx=true is_asan=false'
+          if grep -rq 'cc_wrapper' build/toolchain 2>/dev/null; then
+            GN_ARGS="${GN_ARGS} cc_wrapper=\"sccache\""
+          fi
+          gn gen out/Default --args="${GN_ARGS}"
           ninja -C out/Default list_container_testset_exec
+          echo "=== sccache stats (cpp-list-tests) ==="
+          sccache --show-stats || true
           ./out/Default/list_container_testset_exec

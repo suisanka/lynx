@@ -86,6 +86,10 @@ android {
                             '-DLOCAL_ARM_NEON=true',
                             '-DBUILD_TYPE=release',
                             '-LH'// Show compile parameters.
+                    def launcherArgs = rootProject.ext.getCompilerLauncherArgs()
+                    if (!launcherArgs.isEmpty()) {
+                        arguments(*launcherArgs)
+                    }
                     cppFlags '-Wl,-ldl',
                             '-Wno-unused-command-line-argument'
                 }

@@ -77,6 +77,17 @@ ext.getCppLib = {
     return 'c++_static'
 }
 
+ext.getCompilerLauncherArgs = {
+    def launcher = (rootProject.findProperty("compilerLauncher") ?: "").toString().trim()
+    if (launcher) {
+        return [
+            "-DCMAKE_C_COMPILER_LAUNCHER=${launcher}",
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=${launcher}",
+        ]
+    }
+    return []
+}
+
 ext.getFlavorNamesAndBuildTypes = { Project project ->
     def flavorNames = []
     def buildTypes = []

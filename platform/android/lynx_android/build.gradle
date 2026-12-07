@@ -130,6 +130,10 @@ android {
                             '-DVOLTA_PGO_MODE='+resolvedPgoMode,
                             '-DVOLTA_PGO_PROFILE='+resolvedPgoProfile,
                             '-LH'//To show compile parameters
+                    def launcherArgs = rootProject.ext.getCompilerLauncherArgs()
+                    if (!launcherArgs.isEmpty()) {
+                        arguments(*launcherArgs)
+                    }
                 }
             }
             ndk {
