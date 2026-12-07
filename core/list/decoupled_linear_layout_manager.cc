@@ -44,8 +44,9 @@ void LinearLayoutManager::OnBatchLayoutChildren() {
   // step 2. Invoke batch render.
   TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY, LINEAR_LAYOUT_MANAGER_BATCH_RENDER);
   LayoutInvalidItemHolder(0);
-  list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
+  list_children_helper_->UpdateOnScreenChildren(
+      list_orientation_helper_.get(), content_offset_,
+      IsSingleColumnLinear() && linear_layout_monotonic_);
   list_container_->list_adapter()->BindItemHolders(
       list_children_helper_->on_screen_children());
   TRACE_EVENT_END(LYNX_TRACE_CATEGORY);
@@ -145,8 +146,9 @@ void LinearLayoutManager::OnLayoutChildrenInternal(
   // step 3. Handle Preload.
   TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY,
                     LINEAR_LAYOUT_MANAGER_HANDLE_PRELOAD_IF_NEED);
-  list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
+  list_children_helper_->UpdateOnScreenChildren(
+      list_orientation_helper_.get(), content_offset_,
+      IsSingleColumnLinear() && linear_layout_monotonic_);
   if (enable_preload_section_) {
     PreloadSectionOnNextFrame();
   } else {
@@ -168,7 +170,8 @@ void LinearLayoutManager::HandlePreloadIfNeeded(
     layout_state.latest_updated_content_offset_ = content_offset_;
     // Note: need re-update on screen children after preload
     list_children_helper_->UpdateOnScreenChildren(
-        list_orientation_helper_.get(), content_offset_);
+        list_orientation_helper_.get(), content_offset_,
+        IsSingleColumnLinear() && linear_layout_monotonic_);
   }
 }
 
@@ -233,6 +236,7 @@ void LinearLayoutManager::HandleLayoutOrScrollResult(LayoutState& layout_state,
     }
     // 3. Update layout info to platform.
     list_children_helper_->ForEachChild(
+        list_children_helper_->attached_children(),
         [this, list_adapter](ItemHolder* item_holder) {
           item_holder->UpdateLayoutToPlatform(
               content_size_, GetWidth(),
@@ -564,11 +568,13 @@ void LinearLayoutManager::RecycleOffPreloadItemHolders(bool recycle_to_end,
                                                        int target_index) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, LINEAR_LAYOUT_MANAGER_RECYCLE_PRELOAD_ITEM);
   if (target_index != kInvalidIndex) {
+    std::vector<ItemHolder*> off_preload_item_holders;
     list_children_helper_->ForEachChild(
+        list_children_helper_->attached_children(),
         [this, target_index, recycle_to_end,
          use_new_update_animation =
-             list_container_->use_new_update_animation()](
-            ItemHolder* item_holder) {
+             list_container_->use_new_update_animation(),
+         &off_preload_item_holders](ItemHolder* item_holder) {
           if (item_holder) {
             const int index = item_holder->index();
             const bool outside_preload_buffer =
@@ -580,11 +586,14 @@ void LinearLayoutManager::RecycleOffPreloadItemHolders(bool recycle_to_end,
                 (!use_new_update_animation ||
                  ShouldRecycleItemHolder(item_holder)) &&
                 ShouldRecycleStickyItemHolder(item_holder)) {
-              list_container_->list_adapter()->RecycleItemHolder(item_holder);
+              off_preload_item_holders.push_back(item_holder);
             }
           }
           return false;
         });
+    for (ItemHolder* item_holder : off_preload_item_holders) {
+      list_container_->list_adapter()->RecycleItemHolder(item_holder);
+    }
   }
 }
 
@@ -696,8 +705,10 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
   content_offset_ = content_offset;
 
   // Note: use the latest content offset to update on screen children first.
+  const bool use_monotonic =
+      IsSingleColumnLinear() && linear_layout_monotonic_;
   list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
+                                                content_offset_, use_monotonic);
   const auto& on_screen_children = list_children_helper_->on_screen_children();
   if (on_screen_children.empty()) {
     DLIST_LOGE(
@@ -720,9 +731,15 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
   // step 3. Update content size and offset
   TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY,
                     FLUSH_CONTENT_SIZE_AND_OFFSET_TO_PLATFORM);
-  LayoutInvalidItemHolder(
-      layout_state.min_layout_chunk_index_ -
-      static_cast<int32_t>(LayoutDirection::kLayoutToStart));
+  if (use_monotonic && linear_layout_monotonic_) {
+    if (layout_state.first_size_changed_index_ != kInvalidIndex) {
+      LayoutInvalidItemHolder(layout_state.first_size_changed_index_);
+    }
+  } else {
+    LayoutInvalidItemHolder(
+        layout_state.min_layout_chunk_index_ -
+        static_cast<int32_t>(LayoutDirection::kLayoutToStart));
+  }
   content_size_ = GetTargetContentSize();
   list_anchor_manager_->AdjustContentOffsetWithAnchor(
       anchor_info, layout_state.latest_updated_content_offset_);
@@ -757,15 +774,18 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
       layout_state.latest_updated_content_offset_ = content_offset_;
     }
   } else {
-    UpdateStickyItems();
+    if (UpdateStickyItems() != kInvalidIndex) {
+      linear_layout_monotonic_ = false;
+    }
   }
   TRACE_EVENT_END(LYNX_TRACE_CATEGORY);
 
   // step 4. Handle preload
   TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY,
                     LINEAR_LAYOUT_MANAGER_HANDLE_PRELOAD_IF_NEED);
-  list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
+  list_children_helper_->UpdateOnScreenChildren(
+      list_orientation_helper_.get(), content_offset_,
+      IsSingleColumnLinear() && linear_layout_monotonic_);
   HandlePreloadIfNeeded(layout_state, anchor_info, false);
   TRACE_EVENT_END(LYNX_TRACE_CATEGORY);
 
@@ -843,31 +863,59 @@ void LinearLayoutManager::LayoutInvalidItemHolder(int first_invalid_index) {
       first_invalid_index >= list_container_->GetDataCount()) {
     return;
   }
+  const auto& children_vec = list_children_helper_->GetChildrenVector();
+  size_t start_pos = 0;
   float offset = 0.f;
-  list_children_helper_->ForEachChild(
-      [this, &offset, first_invalid_index](ItemHolder* item_holder) {
-        if (item_holder->index() >= first_invalid_index) {
-          item_holder->SetOrientation(orientation());
-          if (item_holder->index() > 0) {
-            item_holder->SetMainAxisGap(main_axis_gap_);
-          } else {
-            offset += list_orientation_helper_->GetStartAfterPadding();
-          }
-          offset += item_holder->main_axis_gap();
-          float main_axis = 0.f, cross_axis = 0.f;
-          main_axis =
-              offset +
-              list_orientation_helper_->GetItemHolderMainMargin(item_holder);
-          cross_axis = list_orientation_helper_->GetStartAfterPaddingInOther();
-          if (orientation_ == Orientation::kVertical) {
-            item_holder->UpdateLayoutFromManager(cross_axis, main_axis);
-          } else {
-            item_holder->UpdateLayoutFromManager(main_axis, cross_axis);
-          }
-        }
-        offset = list_orientation_helper_->GetDecoratedEnd(item_holder);
-        return false;
-      });
+  bool monotonic = (first_invalid_index == 0) ? true : linear_layout_monotonic_;
+  if (first_invalid_index > 0 &&
+      static_cast<size_t>(first_invalid_index) < children_vec.size() &&
+      children_vec[first_invalid_index] &&
+      children_vec[first_invalid_index]->index() == first_invalid_index &&
+      children_vec[first_invalid_index - 1] &&
+      children_vec[first_invalid_index - 1]->index() ==
+          first_invalid_index - 1) {
+    start_pos = static_cast<size_t>(first_invalid_index);
+    offset = list_orientation_helper_->GetDecoratedEnd(
+        children_vec[first_invalid_index - 1]);
+  }
+  const float start_after_padding =
+      list_orientation_helper_->GetStartAfterPadding();
+  const float cross_axis =
+      list_orientation_helper_->GetStartAfterPaddingInOther();
+  const bool is_vertical = orientation_ == Orientation::kVertical;
+  for (size_t i = start_pos; i < children_vec.size(); ++i) {
+    ItemHolder* item_holder = children_vec[i];
+    if (!item_holder) {
+      continue;
+    }
+    if (item_holder->index() >= first_invalid_index) {
+      item_holder->SetOrientation(orientation_);
+      if (item_holder->index() > 0) {
+        item_holder->SetMainAxisGap(main_axis_gap_);
+      } else {
+        offset += start_after_padding;
+      }
+      const float prev_end = offset;
+      offset += item_holder->main_axis_gap();
+      const float main_axis =
+          offset +
+          list_orientation_helper_->GetItemHolderMainMargin(item_holder);
+      if (is_vertical) {
+        item_holder->UpdateLayoutFromManager(cross_axis, main_axis);
+      } else {
+        item_holder->UpdateLayoutFromManager(main_axis, cross_axis);
+      }
+      const float next_end =
+          list_orientation_helper_->GetDecoratedEnd(item_holder);
+      if (base::FloatsLarger(prev_end, next_end)) {
+        monotonic = false;
+      }
+      offset = next_end;
+    } else {
+      offset = list_orientation_helper_->GetDecoratedEnd(item_holder);
+    }
+  }
+  linear_layout_monotonic_ = IsSingleColumnLinear() && monotonic;
 }
 
 float LinearLayoutManager::GetTargetContentSize() {
@@ -905,10 +953,35 @@ void LinearLayoutManager::LayoutChunk(LayoutChunkResult& result,
   int index = layout_state.next_bind_index_;
   ItemHolder* item_holder = list_container_->GetItemHolderForIndex(index);
   if (item_holder) {
+    const bool track_size_change =
+        IsSingleColumnLinear() && linear_layout_monotonic_;
+    const float old_size =
+        track_size_change
+            ? list_orientation_helper_->GetDecoratedMeasurement(item_holder)
+            : 0.f;
+    const float old_margin =
+        track_size_change
+            ? list_orientation_helper_->GetItemHolderMainMargin(item_holder)
+            : 0.f;
     list_container_->list_adapter()->BindItemHolder(item_holder, index,
                                                     preload_section);
     result.consumed_ =
         list_orientation_helper_->GetDecoratedMeasurement(item_holder);
+    if (track_size_change) {
+      const float new_margin =
+          list_orientation_helper_->GetItemHolderMainMargin(item_holder);
+      if (base::FloatsNotEqual(old_size, result.consumed_) ||
+          base::FloatsNotEqual(old_margin, new_margin)) {
+        layout_state.first_size_changed_index_ =
+            layout_state.first_size_changed_index_ == kInvalidIndex
+                ? index
+                : std::min(layout_state.first_size_changed_index_, index);
+      } else if (layout_state.first_size_changed_index_ == kInvalidIndex) {
+        layout_state.next_bind_index_ +=
+            static_cast<int32_t>(layout_state.layout_direction_);
+        return;
+      }
+    }
     float left = 0.f, top = 0.f;
     if (orientation_ == Orientation::kVertical) {
       // vertical

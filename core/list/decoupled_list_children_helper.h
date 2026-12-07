@@ -8,6 +8,7 @@
 #include <functional>
 #include <set>
 #include <unordered_map>
+#include <vector>
 
 #include "base/trace/native/trace_event.h"
 #include "core/list/decoupled_item_holder.h"
@@ -75,7 +76,12 @@ class ListChildrenHelper {
     return attached_delegate_item_holder_map_;
   }
   int GetChildCount() const { return static_cast<int>(children_.size()); }
-  void ClearChildren() { children_.clear(); }
+  void ClearChildren() {
+    children_.clear();
+    children_cache_.clear();
+    children_cache_dirty_ = false;
+  }
+  const std::vector<ItemHolder*>& GetChildrenVector() const;
   void ClearLastBindingChildren() { last_binding_children_.clear(); }
   void ClearAttachedChildren() {
     attached_children_.clear();
@@ -92,7 +98,7 @@ class ListChildrenHelper {
   ItemHolder* GetLastChild(
       const std::function<bool(const ItemHolder*)>& func) const;
   void UpdateOnScreenChildren(ListOrientationHelper* orientation_helper,
-                              float content_offset);
+                              float content_offset, bool monotonic = false);
   void UpdateInStickyChildren(ListOrientationHelper* orientation_helper,
                               float content_offset, float content_size,
                               float sticky_offset);
@@ -146,6 +152,8 @@ class ListChildrenHelper {
   std::unordered_map<ItemElementDelegate*, ItemHolder*>
       attached_delegate_item_holder_map_;
   ItemHolderSet children_;
+  mutable std::vector<ItemHolder*> children_cache_;
+  mutable bool children_cache_dirty_{false};
   ItemHolderSet attached_children_;
   ItemHolderSet last_binding_children_;
   ItemHolderSet on_screen_children_;

@@ -324,6 +324,9 @@ void ListContainerImpl::OnListItemLayoutUpdated(
         it != attached_delegate_item_holder_map.end()) {
       list_adapter_->UpdateLayoutInfoToItemHolder(list_item_delegate,
                                                   it->second);
+      if (list_layout_manager_) {
+        list_layout_manager_->InvalidateLinearLayoutCache();
+      }
     }
   }
 }

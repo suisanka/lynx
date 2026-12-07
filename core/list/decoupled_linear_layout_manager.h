@@ -37,6 +37,8 @@ class LinearLayoutManager : public ListLayoutManager {
 
     // Min index to bind after filling to start.
     int min_layout_chunk_index_{-1};
+    // Earliest index whose main-axis size or margin changed during fill.
+    int first_size_changed_index_{kInvalidIndex};
     // Next index to bind
     int next_bind_index_{0};
     // The min bind index in preload.
@@ -76,8 +78,12 @@ class LinearLayoutManager : public ListLayoutManager {
   void OnLayoutChildren(bool is_component_finished = false,
                         int component_index = -1) override;
   void IdlePrefetch(int direction, int max_count) override;
+  void InvalidateLinearLayoutCache() override {
+    linear_layout_monotonic_ = false;
+  }
 
  protected:
+  virtual bool IsSingleColumnLinear() const { return span_count_ == 1; }
   std::optional<float> ScrollByDelta(float delta) override;
   void ScrollByInternal(float content_offset, float original_offset,
                         bool from_platform) override;
@@ -132,6 +138,8 @@ class LinearLayoutManager : public ListLayoutManager {
   void RecycleOffPreloadItemHolders(bool recycle_to_end, int target_index);
   void PreloadSectionOnNextFrame();
   void PreloadSection(LayoutState& layout_state);
+
+  bool linear_layout_monotonic_{false};
 };
 
 }  // namespace list

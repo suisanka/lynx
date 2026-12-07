@@ -470,9 +470,11 @@ void ListAdapter::MarkChildHolderDirty() {
 ItemHolder* ListAdapter::GetItemHolderForIndex(int index) {
   if (adapter_helper_ && index >= 0 && index < GetDataCount()) {
     auto item_key = adapter_helper_->GetItemKeyForIndex(index);
-    if (item_key &&
-        item_holder_map_->end() != item_holder_map_->find(*item_key)) {
-      return ((*item_holder_map_)[*item_key]).get();
+    if (item_key) {
+      auto it = item_holder_map_->find(*item_key);
+      if (it != item_holder_map_->end()) {
+        return it->second.get();
+      }
     }
   }
   return nullptr;

@@ -42,6 +42,7 @@ void ListLayoutManager::SetOrientation(Orientation orientation) {
     return;
   }
   orientation_ = orientation;
+  InvalidateLinearLayoutCache();
   list_orientation_helper_ =
       ListOrientationHelper::CreateListOrientationHelper(this, orientation);
 }
@@ -156,6 +157,7 @@ void ListLayoutManager::SetListLayoutInfoToAllItemHolders() {
 
 void ListLayoutManager::SetSpanCount(int span_count) {
   span_count_ = span_count;
+  InvalidateLinearLayoutCache();
   InitLayoutState();
 }
 
@@ -368,6 +370,7 @@ void ListLayoutManager::OnPrepareForLayoutChildren() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY,
               LIST_LAYOUT_MANAGER_PREPARE_FOR_LAYOUT_CHILDREN);
   ClearIdlePrefetchRange();
+  InvalidateLinearLayoutCache();
   if (list_container_->use_new_update_animation()) {
     // Every normal LayoutManager entry point passes through this hook. Before
     // layout starts, the manager consumes the active transaction's PRE target

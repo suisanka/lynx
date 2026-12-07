@@ -231,5 +231,73 @@ TEST_F(ListLayoutManagerTest, IdlePrefetchBindsRetainsAndRecyclesCleanly) {
       list_container_impl_->GetItemHolderForIndex(5)));
 }
 
+TEST_F(ListLayoutManagerTest,
+       MonotonicScrollMatchesFullScanAcrossVariableHeightsAndGap) {
+  InitLayoutAttrs("single", 1, "vertical", 8.f, 0.f, 300.f, 200.f);
+  testing::InsertAction insert_action;
+  const int kCount = 120;
+  for (int i = 0; i < kCount; ++i) {
+    insert_action.insert_ops_.push_back(testing::InsertOp{
+        i, "K_" + std::to_string(i), 50, false, false, false, true});
+  }
+  testing::FiberDataSource fiber_data_source{.insert_action_ = insert_action};
+  LIST_CONTAINER_DEFINE_PROP_LEPUS_VALUE(
+      FiberUpdateListInfo, lepus::Value(fiber_data_source.Resolve()));
+  list_container_impl_->ResolveAttribute(*key, value);
+  list_container_impl_->PropsUpdateFinish();
+
+  std::vector<std::unique_ptr<MockListItemElement>> items;
+  items.reserve(kCount);
+  for (int i = 0; i < kCount; ++i) {
+    items.emplace_back(std::make_unique<MockListItemElement>(1000 + i));
+    items.back()->width_ = 200.f;
+    // Mix uniform (50), tall (110), short (30), and zero-height items.
+    items.back()->height_ = (i % 7 == 0) ? 110.f
+                            : (i % 5 == 0) ? 30.f
+                            : (i % 19 == 0) ? 0.f
+                                            : 50.f;
+  }
+  EXPECT_CALL(*mock_list_element_, ComponentAtIndex(_, _, _))
+      .WillRepeatedly([&](uint32_t index, int64_t operation_id, bool) {
+        auto option = std::make_shared<tasm::PipelineOptions>();
+        option->operation_id = operation_id;
+        option->has_layout = true;
+        list_container_impl_->FinishBindItemHolder(items[index].get(), option);
+        return true;
+      });
+  EXPECT_CALL(*mock_list_element_, EnqueueComponent(_)).WillRepeatedly(Return());
+
+  auto options = std::make_shared<tasm::PipelineOptions>();
+  list_container_impl_->OnLayoutChildren(options);
+
+  auto verify_on_screen_parity = [&](float offset) {
+    list_children_helper_->UpdateOnScreenChildren(
+        list_layout_manager_->orientation_helper(), offset, true);
+    const ItemHolderSet fast_set = list_children_helper_->on_screen_children();
+    list_children_helper_->UpdateOnScreenChildren(
+        list_layout_manager_->orientation_helper(), offset, false);
+    const ItemHolderSet slow_set = list_children_helper_->on_screen_children();
+    EXPECT_EQ(fast_set, slow_set);
+  };
+
+  // Scroll forward in steps through variable-height items, then back to 0.
+  for (float offset : {120.f, 450.f, 1200.f, 2600.f, 1400.f, 300.f, 0.f}) {
+    const float prev = list_layout_manager_->content_offset();
+    list_container_impl_->ScrollByPlatformContainer(0.f, offset, 0.f, prev);
+    verify_on_screen_parity(list_layout_manager_->content_offset());
+    // Verify contiguous non-overlapping coordinates across all holders.
+    float expected_top = 0.f;
+    for (int i = 0; i < kCount; ++i) {
+      ItemHolder* holder = list_container_impl_->GetItemHolderForIndex(i);
+      ASSERT_NE(holder, nullptr);
+      if (i > 0) {
+        expected_top += 8.f;
+      }
+      EXPECT_FLOAT_EQ(holder->top(), expected_top);
+      expected_top += holder->height();
+    }
+  }
+}
+
 }  // namespace list
 }  // namespace lynx

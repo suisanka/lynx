@@ -37,6 +37,7 @@ class ListLayoutManager {
   virtual void OnBatchLayoutChildren() {}
   virtual void PreloadSection() {}
   virtual void IdlePrefetch(int direction, int max_count) {}
+  virtual void InvalidateLinearLayoutCache() {}
 
   void InitLayoutManager(ListChildrenHelper* list_children_helper,
                          Orientation list_orientation);
@@ -81,7 +82,10 @@ class ListLayoutManager {
     list_anchor_manager_->UpdateDiffAnchorReference();
   }
 
-  void SetMainAxisGap(float main_axis_gap) { main_axis_gap_ = main_axis_gap; }
+  void SetMainAxisGap(float main_axis_gap) {
+    main_axis_gap_ = main_axis_gap;
+    InvalidateLinearLayoutCache();
+  }
   void SetCrossAxisGap(float cross_axis_gap) {
     cross_axis_gap_ = cross_axis_gap;
   }

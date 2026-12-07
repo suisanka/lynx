@@ -4,7 +4,10 @@
 
 #include "core/list/decoupled_list_children_helper.h"
 
+#include <algorithm>
 #include <string>
+
+#include "base/include/float_comparison.h"
 
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/list/decoupled_list_orientation_helper.h"
@@ -20,7 +23,18 @@ void ListChildrenHelper::AddChild(const ItemHolderSet& children,
                                   ItemHolder* item_holder) {
   if (item_holder) {
     const_cast<ItemHolderSet&>(children).insert(item_holder);
+    if (&children == &children_) {
+      children_cache_dirty_ = true;
+    }
   }
+}
+
+const std::vector<ItemHolder*>& ListChildrenHelper::GetChildrenVector() const {
+  if (children_cache_dirty_) {
+    children_cache_.assign(children_.begin(), children_.end());
+    children_cache_dirty_ = false;
+  }
+  return children_cache_;
 }
 
 void ListChildrenHelper::AddChild(const WeakItemHolderSet& children,
@@ -191,19 +205,48 @@ bool ListChildrenHelper::InStickyItemHolderSet(
 }
 
 void ListChildrenHelper::UpdateOnScreenChildren(
-    ListOrientationHelper* orientation_helper, float content_offset) {
+    ListOrientationHelper* orientation_helper, float content_offset,
+    bool monotonic) {
   if (!orientation_helper) {
     return;
   }
   on_screen_children_.clear();
-  ForEachChild(
-      [this, content_offset, &orientation_helper](ItemHolder* item_holder) {
-        if (item_holder &&
-            item_holder->VisibleInList(orientation_helper, content_offset)) {
-          on_screen_children_.insert(item_holder);
+  if (monotonic) {
+    const auto& vec = GetChildrenVector();
+    if (!vec.empty()) {
+      const float list_start = content_offset;
+      const float list_end = list_start + orientation_helper->GetMeasurement();
+      constexpr float kEps = 1e-3f;
+      auto it = std::lower_bound(
+          vec.begin(), vec.end(), list_start - kEps,
+          [orientation_helper](const ItemHolder* holder, float threshold) {
+            return holder &&
+                   orientation_helper->GetDecoratedEnd(holder) < threshold;
+          });
+      for (; it != vec.end(); ++it) {
+        ItemHolder* item_holder = *it;
+        if (!item_holder) {
+          continue;
         }
-        return false;
-      });
+        if (item_holder->VisibleInList(orientation_helper, content_offset)) {
+          on_screen_children_.insert(item_holder);
+        } else if (base::FloatsLarger(
+                       orientation_helper->GetDecoratedStart(item_holder),
+                       list_end)) {
+          break;
+        }
+      }
+    }
+  } else {
+    ForEachChild(
+        [this, content_offset, &orientation_helper](ItemHolder* item_holder) {
+          if (item_holder &&
+              item_holder->VisibleInList(orientation_helper, content_offset)) {
+            on_screen_children_.insert(item_holder);
+          }
+          return false;
+        });
+  }
   // This trace event is used to output the debug info.
   TRACE_EVENT(LYNX_TRACE_CATEGORY, LIST_CHILDREN_UPDATE_ON_SCREEN_CHILD,
               [this](lynx::perfetto::EventContext ctx) {

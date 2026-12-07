@@ -16,6 +16,7 @@ class GridLayoutManager : public LinearLayoutManager {
   ~GridLayoutManager() override = default;
 
  protected:
+  bool IsSingleColumnLinear() const override { return false; }
   void LayoutChunk(LayoutChunkResult& result, LayoutState& layout_state,
                    bool preload_section = false) override;
   void UpdateLayoutStateToFillStart(
