@@ -164,6 +164,9 @@ TEST_F(ListLayoutManagerTest,
 TEST_F(ListLayoutManagerTest, IdlePrefetchBindsRetainsAndRecyclesCleanly) {
   InitLayoutAttrs("single", 1, "vertical", 0.f, 0.f, 300.f, 200.f);
   InitFiberDataSource();
+  for (int i = 0; i < 10; ++i) {
+    list_container_impl_->GetItemHolderForIndex(i)->SetRecyclable(true);
+  }
 
   std::vector<std::unique_ptr<MockListItemElement>> items;
   items.reserve(10);
