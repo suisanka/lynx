@@ -17,7 +17,7 @@ if (baseVersion != null) {
     project.version = baseVersion
 }
 
-def getAARPath(buildPath, boolean isDev = false) {
+def getAARPath(buildPath, boolean isDev = false, boolean allowMissing = false) {
     def filePattern
     if (isDev) {
         filePattern = "**/*dev-release.aar"
@@ -27,6 +27,9 @@ def getAARPath(buildPath, boolean isDev = false) {
     }
     FileTree fileTree = project.fileTree(dir: buildPath, includes: [filePattern])
     if (fileTree.isEmpty()) {
+        if (allowMissing) {
+            return null
+        }
         throw new GradleException("No AAR found in path '${buildPath}' with pattern '${filePattern}'")
     }
     return fileTree.files[0]
@@ -321,17 +324,21 @@ afterEvaluate {
                         artifact(createJavaJavadocJar())
                     }
                 } else if (isAndroidModule()) {
-                    release(MavenPublication) {
-                        groupId ARTIFACT_GROUP
-                        artifactId ARTIFACT_NAME
-                        version baseVersion
-                        artifact(getAARPath("$project.buildDir/outputs/aar"))
-                        // collect source jar and add it into the component artifact.
-                        Task sourceJar = createSourceJar("release-source")
-                        artifact sourceJar
-                        pom {
-                            withXml {
-                                addDependenciesToPom(asNode())
+                    def publishOnlyBuilt = rootProject.findProperty("publishOnlyBuilt")?.toString()?.equalsIgnoreCase("true") ?: false
+                    def releaseAar = getAARPath("$project.buildDir/outputs/aar", false, publishOnlyBuilt)
+                    if (releaseAar != null) {
+                        release(MavenPublication) {
+                            groupId ARTIFACT_GROUP
+                            artifactId ARTIFACT_NAME
+                            version baseVersion
+                            artifact(releaseAar)
+                            // collect source jar and add it into the component artifact.
+                            Task sourceJar = createSourceJar("release-source")
+                            artifact sourceJar
+                            pom {
+                                withXml {
+                                    addDependenciesToPom(asNode())
+                                }
                             }
                         }
                     }

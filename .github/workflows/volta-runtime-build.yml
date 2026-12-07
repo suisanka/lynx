@@ -144,6 +144,7 @@ jobs:
             :LynxJSSDK:publishReleasePublicationToMavenRepository \
             :LynxAndroid:publishReleasePublicationToMavenRepository \
             -Pversion="${{ steps.meta.outputs.maven_version }}" \
+            -PpublishOnlyBuilt=true \
             -Penable_trace=none \
             -PabiList="${{ inputs.abi_list }}" \
             -PbuildLynxDebugSo \
