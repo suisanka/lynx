@@ -733,7 +733,12 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
                     FLUSH_CONTENT_SIZE_AND_OFFSET_TO_PLATFORM);
   if (use_monotonic && linear_layout_monotonic_) {
     if (layout_state.first_size_changed_index_ != kInvalidIndex) {
-      LayoutInvalidItemHolder(layout_state.first_size_changed_index_);
+      const int min_filled =
+          layout_state.min_layout_chunk_index_ -
+          static_cast<int32_t>(LayoutDirection::kLayoutToStart);
+      const int first_invalid =
+          std::max(0, std::min(layout_state.first_size_changed_index_, min_filled));
+      LayoutInvalidItemHolder(first_invalid);
     }
   } else {
     LayoutInvalidItemHolder(
