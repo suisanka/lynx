@@ -270,13 +270,14 @@ TEST_F(ListLayoutManagerTest,
   auto options = std::make_shared<tasm::PipelineOptions>();
   list_container_impl_->OnLayoutChildren(options);
 
+  auto* children_helper = list_container_impl_->list_children_helper();
   auto verify_on_screen_parity = [&](float offset) {
-    list_children_helper_->UpdateOnScreenChildren(
+    children_helper->UpdateOnScreenChildren(
         list_layout_manager_->orientation_helper(), offset, true);
-    const ItemHolderSet fast_set = list_children_helper_->on_screen_children();
-    list_children_helper_->UpdateOnScreenChildren(
+    const ItemHolderSet fast_set = children_helper->on_screen_children();
+    children_helper->UpdateOnScreenChildren(
         list_layout_manager_->orientation_helper(), offset, false);
-    const ItemHolderSet slow_set = list_children_helper_->on_screen_children();
+    const ItemHolderSet slow_set = children_helper->on_screen_children();
     EXPECT_EQ(fast_set, slow_set);
   };
 

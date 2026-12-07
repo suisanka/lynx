@@ -23,6 +23,11 @@ on:
         required: false
         default: false
         type: boolean
+      build_android_aar:
+        description: 'Build Android Release AARs'
+        required: false
+        default: true
+        type: boolean
       pgo_mode:
         description: 'Clang IR PGO mode for liblynx.so'
         required: false
@@ -47,6 +52,7 @@ env:
 jobs:
   android-runtime-aar:
     name: Build Lynx Core Android Release AARs (${{ inputs.abi_list }})
+    if: ${{ inputs.build_android_aar }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
@@ -148,16 +154,26 @@ jobs:
             fi
             PGO_DIR="$GITHUB_WORKSPACE/pgo-profile"
             mkdir -p "$PGO_DIR"
-            gh release download "$PGO_TAG" -R "$GITHUB_REPOSITORY" -p "lynx.profdata" -D "$PGO_DIR"
-            PGO_PROFILE_PATH="$PGO_DIR/lynx.profdata"
-            if [ ! -s "$PGO_PROFILE_PATH" ]; then
-              echo "ERROR: Missing or empty $PGO_PROFILE_PATH"
+            gh release download "$PGO_TAG" -R "$GITHUB_REPOSITORY" -D "$PGO_DIR"
+            ls -lh "$PGO_DIR"
+            LLVM_PROFDATA="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata"
+            shopt -s nullglob
+            PROFRAWS=("$PGO_DIR"/*.profraw)
+            if [ "${#PROFRAWS[@]}" -gt 0 ] && [ -x "$LLVM_PROFDATA" ]; then
+              PGO_PROFILE_PATH="$PGO_DIR/lynx.profdata"
+              echo "Merging ${#PROFRAWS[@]} .profraw file(s) with NDK21 llvm-profdata..."
+              "$LLVM_PROFDATA" merge -output="$PGO_PROFILE_PATH" "${PROFRAWS[@]}"
+              gh release upload "$PGO_TAG" "$PGO_PROFILE_PATH" -R "$GITHUB_REPOSITORY" --clobber || true
+            elif [ -s "$PGO_DIR/lynx.profdata" ]; then
+              PGO_PROFILE_PATH="$PGO_DIR/lynx.profdata"
+            else
+              echo "ERROR: No lynx.profdata or *.profraw found in release $PGO_TAG"
               exit 1
             fi
             ls -lh "$PGO_PROFILE_PATH"
-            LLVM_PROFDATA="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata"
             if [ -x "$LLVM_PROFDATA" ]; then
-              "$LLVM_PROFDATA" show --topn=15 "$PGO_PROFILE_PATH" || true
+              echo "=== llvm-profdata show --topn=25 ==="
+              "$LLVM_PROFDATA" show --topn=25 "$PGO_PROFILE_PATH" | (command -v c++filt >/dev/null 2>&1 && c++filt || cat) || true
             fi
           fi
           echo "pgo_mode=${PGO_MODE}" >> "$GITHUB_OUTPUT"
