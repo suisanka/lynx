@@ -17,7 +17,7 @@ elseif(VOLTA_PGO_MODE STREQUAL "use")
   endif()
   message(STATUS "Volta Lynx PGO: applying profile ${VOLTA_PGO_PROFILE}")
   set(VOLTA_PGO_USE_FLAGS
-      "-fprofile-use=${VOLTA_PGO_PROFILE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-error=profile-instr-unprofiled -Wno-error=profile-instr-out-of-date")
+      "-fprofile-use=${VOLTA_PGO_PROFILE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-error=profile-instr-unprofiled -Wno-error=profile-instr-out-of-date -Wno-backend-plugin -Wno-error=backend-plugin")
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${VOLTA_PGO_USE_FLAGS}")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${VOLTA_PGO_USE_FLAGS}")
 elseif(NOT VOLTA_PGO_MODE STREQUAL "none")
