@@ -126,6 +126,10 @@ config("base_log_public_config") {
   } else if (is_debug) {
     # In debug mode, logs of all levels will be output.
     defines += [ "LYNX_MIN_LOG_LEVEL=0" ]
+  } else if (enable_lite_production) {
+    # In lite-production release builds, strip LOGV/LOGD/LOGI while retaining
+    # LOGW/LOGE/LOGF diagnostics.
+    defines += [ "LYNX_MIN_LOG_LEVEL=3" ]
   } else {
     # In release mode, logs with a priority higher than LOG_DEBUG will be output.
     defines += [ "LYNX_MIN_LOG_LEVEL=2" ]

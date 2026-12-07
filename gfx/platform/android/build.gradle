@@ -85,7 +85,7 @@ android {
         release {
             externalNativeBuild {
                 cmake {
-                    arguments '-DANDROID_PLATFORM=android-14',
+                    arguments '-DANDROID_PLATFORM=android-26',
                               '-DANDROID_TOOLCHAIN=clang',
                               '-DANDROID_STL='+getCppLib(),
                               '-DCMAKE_BUILD_TYPE=Release',
@@ -104,7 +104,7 @@ android {
         debug {
             externalNativeBuild {
                 cmake {
-                    arguments '-DANDROID_PLATFORM=android-14',
+                    arguments '-DANDROID_PLATFORM=android-26',
                               '-DANDROID_TOOLCHAIN=clang',
                               '-DANDROID_STL='+getCppLib(),
                               '-DLOCAL_ARM_NEON=true',
