@@ -1,0 +1,265 @@
+name: Volta Android Runtime Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      abi_list:
+        description: 'Comma-separated Android ABI list (e.g. arm64-v8a or arm64-v8a,armeabi-v7a)'
+        required: false
+        default: 'arm64-v8a'
+        type: string
+      release_tag:
+        description: 'GitHub Release tag (defaults to volta-4.5-<shortsha>)'
+        required: false
+        default: ''
+        type: string
+      publish_release:
+        description: 'Publish built AARs and local Maven repo zip to a GitHub Release'
+        required: false
+        default: true
+        type: boolean
+      run_cpp_tests:
+        description: 'Also build and run list_container_testset_exec native C++ tests'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  android-runtime-aar:
+    name: Build Lynx Core Android Release AARs (${{ inputs.abi_list }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout suisanka/lynx
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: lynx
+          fetch-depth: 1
+
+      - name: Resolve release tag and Maven version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          short_sha="$(git -C lynx rev-parse --short HEAD)"
+          raw_tag="${{ inputs.release_tag }}"
+          if [ -z "$raw_tag" ]; then
+            release_tag="volta-4.5-${short_sha}"
+          else
+            release_tag="$raw_tag"
+          fi
+          # Strip any trailing -SNAPSHOT so publish.gradle publishes to the local Maven directory.
+          clean_tag="${release_tag%-SNAPSHOT}"
+          maven_version="4.5.0-${clean_tag}"
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
+          echo "maven_version=${maven_version}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release_tag=${release_tag}, maven_version=${maven_version}, abi_list=${{ inputs.abi_list }}"
+
+      - name: Free runner disk space
+        uses: ./lynx/.github/actions/free-android-disk
+
+      - name: Free additional standard runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dir in /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift; do
+            if [ -d "$dir" ]; then
+              sudo rm -rf "$dir"
+            fi
+          done
+          df -h
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Setup Android environment
+        uses: ./lynx/.github/actions/setup-android-env
+
+      - name: Install Common Dependencies (GitHub Cache)
+        uses: ./lynx/.github/actions/common-deps
+        with:
+          cache-backend: 'github'
+
+      - name: Build Core Android Runtime AARs (Release, noasan, trace=none)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/lynx"
+          source tools/envsetup.sh
+          pushd platform/android
+          ./gradlew \
+            :LynxBase:assembleNoasanRelease \
+            :LynxGfx:assembleNoasanRelease \
+            :LynxTrace:assembleNoasanRelease \
+            :ServiceAPI:assembleNoasanRelease \
+            :LynxJSSDK:assembleNoasanRelease \
+            :LynxAndroid:assembleNoasanRelease \
+            -Penable_trace=none \
+            -PabiList="${{ inputs.abi_list }}" \
+            -PbuildLynxDebugSo \
+            --no-daemon
+          ./gradlew \
+            :LynxBase:publishReleasePublicationToMavenRepository \
+            :LynxGfx:publishReleasePublicationToMavenRepository \
+            :LynxTrace:publishReleasePublicationToMavenRepository \
+            :ServiceAPI:publishReleasePublicationToMavenRepository \
+            :LynxJSSDK:publishReleasePublicationToMavenRepository \
+            :LynxAndroid:publishReleasePublicationToMavenRepository \
+            -Pversion="${{ steps.meta.outputs.maven_version }}" \
+            -Penable_trace=none \
+            -PabiList="${{ inputs.abi_list }}" \
+            -PbuildLynxDebugSo \
+            --no-daemon
+          popd
+
+      - name: Verify and package AARs + local Maven repo
+        shell: bash
+        run: |
+          set -euo pipefail
+          MAVEN_VERSION="${{ steps.meta.outputs.maven_version }}"
+          RELEASE_TAG="${{ steps.meta.outputs.release_tag }}"
+          REPO_DIR="$GITHUB_WORKSPACE/lynx/platform/android/build/release/${MAVEN_VERSION}"
+          DIST_DIR="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$DIST_DIR"
+
+          if [ ! -d "$REPO_DIR" ]; then
+            echo "ERROR: Local Maven repo directory not found at $REPO_DIR"
+            exit 1
+          fi
+
+          MODULES=(lynx lynx-jssdk lynx-base lynx-gfx lynx-trace service-api)
+          for mod in "${MODULES[@]}"; do
+            aar_path="$REPO_DIR/org/lynxsdk/lynx/${mod}/${MAVEN_VERSION}/${mod}-${MAVEN_VERSION}.aar"
+            if [ ! -f "$aar_path" ]; then
+              echo "ERROR: Missing expected AAR: $aar_path"
+              exit 1
+            fi
+            cp "$aar_path" "$DIST_DIR/${mod}-${MAVEN_VERSION}.aar"
+          done
+
+          # Verify expected binaries and assets for every requested ABI
+          IFS=',' read -r -a ABIS <<< "${{ inputs.abi_list }}"
+          for abi in "${ABIS[@]}"; do
+            abi="$(echo "$abi" | xargs)"
+            [ -z "$abi" ] && continue
+            unzip -l "$DIST_DIR/lynx-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynx.so"
+            unzip -l "$DIST_DIR/lynx-base-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxbase.so"
+            unzip -l "$DIST_DIR/lynx-gfx-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxgfx.so"
+            unzip -l "$DIST_DIR/lynx-trace-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxtrace.so"
+            unzip -l "$DIST_DIR/service-api-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynx_service_api.so"
+          done
+          unzip -l "$DIST_DIR/lynx-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
+          unzip -l "$DIST_DIR/lynx-jssdk-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
+          unzip -l "$DIST_DIR/lynx-jssdk-${MAVEN_VERSION}.aar" | grep -q "assets/lynx_core.js"
+
+          # Package full local Maven repo (with POMs + AARs) for clean Gradle consumption
+          (cd "$REPO_DIR" && zip -qr "$DIST_DIR/lynx-maven-repo-${RELEASE_TAG}.zip" .)
+
+          # Generate build manifest
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          dist = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "dist"
+          files = {}
+          for p in sorted(dist.iterdir()):
+              if p.is_file():
+                  h = hashlib.sha256(p.read_bytes()).hexdigest()
+                  files[p.name] = {"bytes": p.stat().st_size, "sha256": h}
+          manifest = {
+              "repo": os.environ["GITHUB_REPOSITORY"],
+              "sha": os.environ["GITHUB_SHA"],
+              "ref": os.environ["GITHUB_REF"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "abi_list": "${{ inputs.abi_list }}",
+              "release_tag": "${{ steps.meta.outputs.release_tag }}",
+              "maven_version": "${{ steps.meta.outputs.maven_version }}",
+              "files": files,
+          }
+          (dist / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+          ls -lh "$DIST_DIR"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: volta-lynx-android-${{ steps.meta.outputs.release_tag }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="${{ steps.meta.outputs.release_tag }}"
+          MAVEN_VERSION="${{ steps.meta.outputs.maven_version }}"
+          NOTES=$(cat <<EOF
+          Volta custom Lynx Android core runtime release AARs (noasan, trace=none).
+
+          - Commit: \`${GITHUB_SHA}\`
+          - Branch/Ref: \`${GITHUB_REF}\`
+          - ABIs: \`${{ inputs.abi_list }}\`
+          - Maven Version: \`${MAVEN_VERSION}\`
+          - Modules: \`lynx\`, \`lynx-jssdk\`, \`lynx-base\`, \`lynx-gfx\`, \`lynx-trace\`, \`service-api\`
+          - Workflow Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$GITHUB_WORKSPACE"/dist/* --clobber
+            gh release edit "$RELEASE_TAG" --notes "$NOTES"
+          else
+            gh release create "$RELEASE_TAG" "$GITHUB_WORKSPACE"/dist/* \
+              --target "$GITHUB_SHA" \
+              --title "Lynx Volta ${RELEASE_TAG}" \
+              --notes "$NOTES"
+          fi
+
+  cpp-list-tests:
+    name: Native C++ List Container Tests
+    if: ${{ inputs.run_cpp_tests }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout suisanka/lynx
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: lynx
+          fetch-depth: 1
+
+      - name: Free runner disk space
+        uses: ./lynx/.github/actions/free-android-disk
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Common Dependencies (GitHub Cache)
+        uses: ./lynx/.github/actions/common-deps
+        with:
+          cache-backend: 'github'
+
+      - name: Build and run list_container_testset_exec
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/lynx"
+          source tools/envsetup.sh
+          gn gen out/Default --args='enable_lepusng_worklet=true enable_unittests=true enable_inspector=true enable_napi_binding=true use_flutter_cxx=false is_asan=false'
+          ninja -C out/Default list_container_testset_exec
+          ./out/Default/list_container_testset_exec
