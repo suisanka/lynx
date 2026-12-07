@@ -357,30 +357,35 @@ void LinearLayoutManager::IdlePrefetch(int direction, int max_count) {
       last_content_offset_ = content_offset_;
     }
 
-    if (size_changed &&
-        (direction < 0 ||
-         base::FloatsNotEqual(content_offset_, previous_content_offset))) {
-      list_children_helper_->ForEachChild(
-          list_children_helper_->attached_children(),
-          [this, list_adapter](ItemHolder* item_holder) {
-            item_holder->UpdateLayoutToPlatform(
-                content_size_, GetWidth(),
-                list_adapter->GetItemElementDelegate(item_holder));
-            return false;
-          });
+    if (list_container_->enable_batch_render() ||
+        list_container_->enable_insert_platform_view_operation()) {
+      ListLayoutManager::HandleLayoutOrScrollResult(false);
     } else {
-      for (int i = start_index;
-           direction > 0 ? (i <= target_index) : (i >= target_index);
-           i += step) {
-        ItemHolder* holder = list_container_->GetItemHolderForIndex(i);
-        if (holder) {
-          holder->UpdateLayoutToPlatform(
-              content_size_, GetWidth(),
-              list_adapter->GetItemElementDelegate(holder));
+      if (size_changed &&
+          (direction < 0 ||
+           base::FloatsNotEqual(content_offset_, previous_content_offset))) {
+        list_children_helper_->ForEachChild(
+            list_children_helper_->attached_children(),
+            [this, list_adapter](ItemHolder* item_holder) {
+              item_holder->UpdateLayoutToPlatform(
+                  content_size_, GetWidth(),
+                  list_adapter->GetItemElementDelegate(item_holder));
+              return false;
+            });
+      } else {
+        for (int i = start_index;
+             direction > 0 ? (i <= target_index) : (i >= target_index);
+             i += step) {
+          ItemHolder* holder = list_container_->GetItemHolderForIndex(i);
+          if (holder) {
+            holder->UpdateLayoutToPlatform(
+                content_size_, GetWidth(),
+                list_adapter->GetItemElementDelegate(holder));
+          }
         }
       }
+      list_container_->FlushPatching();
     }
-    list_container_->FlushPatching();
   }
   list_container_->StopInterceptListElementUpdated();
 }

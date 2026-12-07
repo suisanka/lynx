@@ -206,7 +206,7 @@ class ListLayoutManager {
   float cross_axis_gap_{0.f};
   int preload_buffer_count_{0};
   bool enable_preload_section_{false};
-  static constexpr int kMaxIdlePrefetchCount = 2;
+  static constexpr int kMaxIdlePrefetchCount = 3;
   int idle_prefetch_direction_{0};
   int idle_prefetch_min_index_{kInvalidIndex};
   int idle_prefetch_max_index_{kInvalidIndex};

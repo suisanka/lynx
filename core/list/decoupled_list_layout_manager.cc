@@ -514,6 +514,22 @@ void ListLayoutManager::HandleLayoutOrScrollResult(bool is_layout) {
         list_orientation_helper_.get(), content_offset_, content_size_,
         list_container_->sticky_offset());
   }
+  if (!ValidPreloadBufferCount()) {
+    list_children_helper_->ClearInPreloadChildren();
+    if (idle_prefetch_direction_ != 0 &&
+        idle_prefetch_min_index_ != kInvalidIndex &&
+        idle_prefetch_max_index_ != kInvalidIndex) {
+      const ItemHolderSet& in_preload =
+          list_children_helper_->in_preload_children();
+      for (int i = idle_prefetch_min_index_; i <= idle_prefetch_max_index_;
+           ++i) {
+        ItemHolder* holder = list_container_->GetItemHolderForIndex(i);
+        if (holder && IsItemHolderIdlePrefetched(holder)) {
+          list_children_helper_->AddChild(in_preload, holder);
+        }
+      }
+    }
+  }
   // The Handler to insert platform view and update layout info to platform ui
   // including:
   //   (1) on screen children

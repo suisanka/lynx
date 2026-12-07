@@ -291,6 +291,6 @@ jobs:
           cd "$GITHUB_WORKSPACE/lynx"
           source tools/envsetup.sh
           set -u
-          gn gen out/Default --args='enable_lepusng_worklet=true enable_unittests=true enable_inspector=true enable_napi_binding=true use_flutter_cxx=false is_asan=false'
+          gn gen out/Default --args='enable_lepusng_worklet=true enable_unittests=true enable_inspector=true enable_napi_binding=true use_flutter_cxx=true is_asan=false'
           ninja -C out/Default list_container_testset_exec
           ./out/Default/list_container_testset_exec

@@ -84,11 +84,10 @@ public class ListContainerView extends NestedScrollContainerView
   private float mMaxFlingDistanceRatio = -1;
   private Renderer mRenderer;
   private static final long MIN_IDLE_PREFETCH_BUDGET_NS = 4_000_000L;
-  private static final int IDLE_PREFETCH_COUNT = 2;
   private Boolean mIdlePrefetchEnabled = null;
   private long mFrameIntervalNs = 0L;
   private boolean mIdlePrefetchPosted = false;
-  private int mPendingPrefetchDirection = 0;
+  private int mPendingScrollDelta = 0;
   private final Runnable mIdlePrefetchRunnable = new Runnable() {
     @Override
     public void run() {
@@ -577,7 +576,7 @@ public class ListContainerView extends NestedScrollContainerView
             ? (t - oldt)
             : (mPreviousOffsetX - (mUiListContainer.isRtl() ? contentOffsetXRTL(oldl) : oldl));
         if (scrollDelta != 0) {
-          scheduleIdlePrefetch(scrollDelta > 0 ? 1 : -1);
+          scheduleIdlePrefetch(scrollDelta);
         }
         // update sticky starts and ends
         mUiListContainer.updateStickyStarts();
@@ -591,7 +590,7 @@ public class ListContainerView extends NestedScrollContainerView
     }
   }
 
-  private void scheduleIdlePrefetch(int direction) {
+  private void scheduleIdlePrefetch(int scrollDelta) {
     if (mUiListContainer == null || mComposeScrollManaged || !isAttachedToWindow()) {
       return;
     }
@@ -605,7 +604,7 @@ public class ListContainerView extends NestedScrollContainerView
     if (!mIdlePrefetchEnabled) {
       return;
     }
-    mPendingPrefetchDirection = direction;
+    mPendingScrollDelta += scrollDelta;
     if (!mIdlePrefetchPosted) {
       mIdlePrefetchPosted = true;
       post(mIdlePrefetchRunnable);
@@ -614,10 +613,9 @@ public class ListContainerView extends NestedScrollContainerView
 
   private void runIdlePrefetch() {
     mIdlePrefetchPosted = false;
-    int direction = mPendingPrefetchDirection;
-    mPendingPrefetchDirection = 0;
-    if (direction == 0 || mUiListContainer == null || mComposeScrollManaged
-        || !isAttachedToWindow()) {
+    int delta = mPendingScrollDelta;
+    mPendingScrollDelta = 0;
+    if (delta == 0 || mUiListContainer == null || mComposeScrollManaged || !isAttachedToWindow()) {
       return;
     }
     ListContainerProxy proxy = mUiListContainer.getListContainerProxy();
@@ -633,9 +631,12 @@ public class ListContainerView extends NestedScrollContainerView
         return;
       }
     }
+    int direction = delta > 0 ? 1 : -1;
+    int absDelta = Math.abs(delta);
+    int maxCount = absDelta >= 350 ? 3 : (absDelta >= 120 ? 2 : 1);
     Trace.beginSection("Volta::ListIdlePrefetch");
     try {
-      proxy.onIdlePrefetch(mUiListContainer.getSign(), direction, IDLE_PREFETCH_COUNT);
+      proxy.onIdlePrefetch(mUiListContainer.getSign(), direction, maxCount);
     } finally {
       Trace.endSection();
     }
@@ -646,7 +647,7 @@ public class ListContainerView extends NestedScrollContainerView
       removeCallbacks(mIdlePrefetchRunnable);
       mIdlePrefetchPosted = false;
     }
-    mPendingPrefetchDirection = 0;
+    mPendingScrollDelta = 0;
   }
 
   private long getFrameIntervalNanos() {
