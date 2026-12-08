@@ -164,6 +164,7 @@ post_install do |installer|
       config.build_settings['BUILD_LIBRARY_FOR_DISTRIBUTION'] = 'YES'
       config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
       config.build_settings['ENABLE_BITCODE'] = 'NO'
+      config.build_settings['GCC_GENERATE_DEBUGGING_SYMBOLS'] = 'NO'
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '{IOS_BUILD_DEPLOYMENT_TARGET}'
       config.build_settings['GCC_TREAT_WARNINGS_AS_ERRORS'] = 'NO'
       config.build_settings['GCC_WARN_ABOUT_DEPRECATED_FUNCTIONS'] = 'NO'
@@ -277,7 +278,9 @@ def cmd_build_slice(args) -> int:
         prepped = ensure_framework_executable_metadata(
             built_fw, work_dir / "meta-staging" / fw_name
         )
-        shutil.copytree(prepped, slice_stage / f"{fw_name}.framework", symlinks=True)
+        dst_fw = slice_stage / f"{fw_name}.framework"
+        shutil.copytree(prepped, dst_fw, symlinks=True)
+        run(["strip", "-S", str(dst_fw / fw_name)])
 
     verify_binary_volta_symbols(
         slice_stage / "Lynx.framework" / "Lynx",
@@ -693,6 +696,78 @@ def cmd_package(args) -> int:
     return 0
 
 
+def cmd_strip_repackage(args) -> int:
+    lynx_root = args.lynx_root.resolve()
+    work_dir = args.work_dir.resolve()
+    dist_dir = args.dist_dir.resolve()
+    source_zip = args.source_zip.resolve()
+    if work_dir.exists():
+        shutil.rmtree(work_dir)
+    stage_dir = work_dir / "pods-stage"
+    stage_dir.mkdir(parents=True)
+    dist_dir.mkdir(parents=True, exist_ok=True)
+
+    run(["unzip", "-oq", str(source_zip), "-d", str(stage_dir)])
+
+    for name in FRAMEWORKS:
+        xc_path = stage_dir / name / "Frameworks" / f"{name}.xcframework"
+        with (xc_path / "Info.plist").open("rb") as fh:
+            plist = plistlib.load(fh)
+        for lib in plist.get("AvailableLibraries", []):
+            fw_dir = xc_path / lib["LibraryIdentifier"] / lib["LibraryPath"]
+            binary = fw_dir / fw_dir.stem
+            before = binary.stat().st_size
+            run(["strip", "-S", str(binary)])
+            after = binary.stat().st_size
+            print(
+                f"strip -S {binary.relative_to(stage_dir)}: "
+                f"{before // (1024 * 1024)} MiB -> {after // (1024 * 1024)} MiB",
+                flush=True,
+            )
+
+    symbol_report = verify_xcframework_volta_symbols(
+        stage_dir / "Lynx" / "Frameworks" / "Lynx.xcframework"
+    )
+
+    zip_name = f"lynx-ios-pods-{args.release_tag}.zip"
+    podspecs = write_prebuilt_podspecs(
+        stage_dir, args.version, args.repository, args.release_tag, zip_name
+    )
+
+    zip_path = dist_dir / zip_name
+    if zip_path.exists():
+        zip_path.unlink()
+    top_entries = sorted(p.name for p in stage_dir.iterdir())
+    run(["zip", "-qry", str(zip_path), *top_entries], cwd=stage_dir)
+
+    if not args.skip_smoke:
+        smoke_test_prebuilt_zip(
+            lynx_root=lynx_root,
+            zip_path=zip_path,
+            smoke_dir=work_dir / "prebuilt-smoke",
+            primjs_zip=args.primjs_zip.resolve() if args.primjs_zip else None,
+            primjs_root=args.primjs_root.resolve() if args.primjs_root else None,
+        )
+
+    sha256 = file_sha256(zip_path)
+    manifest = {
+        "repo": args.repository,
+        "release_tag": args.release_tag,
+        "version": args.version,
+        "artifact": zip_path.name,
+        "bytes": zip_path.stat().st_size,
+        "sha256": sha256,
+        "podspecs": podspecs,
+        "nm_verified": True,
+        "stripped_debug_symbols": True,
+        "volta_symbols": symbol_report,
+    }
+    manifest_path = dist_dir / f"ios-build-manifest-{args.release_tag}.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(manifest, indent=2), flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -720,6 +795,19 @@ def main() -> int:
     p_pkg.add_argument("--repository", required=True)
     p_pkg.add_argument("--skip-smoke", action="store_true")
     p_pkg.set_defaults(func=cmd_package)
+
+    p_strip = sub.add_parser("strip-repackage")
+    p_strip.add_argument("--lynx-root", type=Path, required=True)
+    p_strip.add_argument("--source-zip", type=Path, required=True)
+    p_strip.add_argument("--work-dir", type=Path, required=True)
+    p_strip.add_argument("--dist-dir", type=Path, required=True)
+    p_strip.add_argument("--primjs-zip", type=Path, default=None)
+    p_strip.add_argument("--primjs-root", type=Path, default=None)
+    p_strip.add_argument("--version", required=True)
+    p_strip.add_argument("--release-tag", required=True)
+    p_strip.add_argument("--repository", required=True)
+    p_strip.add_argument("--skip-smoke", action="store_true")
+    p_strip.set_defaults(func=cmd_strip_repackage)
 
     args = parser.parse_args()
     return args.func(args)

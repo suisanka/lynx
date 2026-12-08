@@ -38,6 +38,11 @@ on:
           - macos-15
           - macos-14
           - macos-26
+      repackage_from_release:
+        description: 'Skip source compile; strip DWARF debug symbols from existing release zip, re-verify nm -gU + smoke test, and re-publish'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -48,6 +53,7 @@ env:
 jobs:
   build-slice:
     name: Build iOS slice (${{ matrix.slice_id }})
+    if: ${{ !inputs.repackage_from_release }}
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 90
     strategy:
@@ -149,6 +155,7 @@ jobs:
 
   package-and-publish:
     name: Package XCFrameworks, verify nm -gU, smoke test & publish
+    if: ${{ !inputs.repackage_from_release }}
     needs: build-slice
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
@@ -242,3 +249,89 @@ jobs:
               --title "Lynx Volta ${RELEASE_TAG}" \
               --notes "Volta custom Lynx iOS prebuilt XCFramework CocoaPods (${RELEASE_TAG})."
           fi
+
+  strip-and-reverify:
+    name: Strip DWARF debug info, verify nm -gU, smoke test & publish
+    if: ${{ inputs.repackage_from_release }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout suisanka/lynx
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: lynx
+          fetch-depth: 1
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Setup Ruby 3.3
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install CocoaPods via Bundler
+        working-directory: lynx
+        run: |
+          set -euo pipefail
+          bundle config set path .bundle
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bundle install
+
+      - name: Download existing Lynx release zip & prebuilt PrimJS zip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" \
+            -R "$GITHUB_REPOSITORY" \
+            --pattern "lynx-ios-pods-${RELEASE_TAG}.zip" \
+            --dir "$GITHUB_WORKSPACE/input" \
+            --clobber
+          curl -fsSL "${{ inputs.primjs_pods_url }}" -o "$GITHUB_WORKSPACE/primjs-ios-pods.zip"
+          ls -lh "$GITHUB_WORKSPACE/input" "$GITHUB_WORKSPACE/primjs-ios-pods.zip"
+
+      - name: Strip DWARF (-S), verify nm -gU, repackage & 3-arch smoke test
+        working-directory: lynx
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          export LANG=en_US.UTF-8
+          python3 tools/ios_tools/build_volta_ios_pods.py strip-repackage \
+            --lynx-root "$GITHUB_WORKSPACE/lynx" \
+            --source-zip "$GITHUB_WORKSPACE/input/lynx-ios-pods-${RELEASE_TAG}.zip" \
+            --work-dir "$GITHUB_WORKSPACE/ios-strip-work" \
+            --dist-dir "$GITHUB_WORKSPACE/dist" \
+            --primjs-zip "$GITHUB_WORKSPACE/primjs-ios-pods.zip" \
+            --version "$VERSION" \
+            --release-tag "$RELEASE_TAG" \
+            --repository "$GITHUB_REPOSITORY"
+          ls -lh "$GITHUB_WORKSPACE/dist"
+
+      - name: Upload stripped workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: volta-lynx-ios-${{ inputs.release_tag }}-stripped
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish stripped iOS pods zip to GitHub Release (preserving existing assets)
+        if: ${{ inputs.publish_release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$GITHUB_WORKSPACE/dist/lynx-ios-pods-${RELEASE_TAG}.zip"
+          MANIFEST_FILE="$GITHUB_WORKSPACE/dist/ios-build-manifest-${RELEASE_TAG}.json"
+          test -f "$ZIP_FILE"
+          test -f "$MANIFEST_FILE"
+          gh release upload "$RELEASE_TAG" "$ZIP_FILE" "$MANIFEST_FILE" -R "$GITHUB_REPOSITORY" --clobber
