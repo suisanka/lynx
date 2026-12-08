@@ -167,6 +167,22 @@ post_install do |installer|
       config.build_settings['GCC_TREAT_WARNINGS_AS_ERRORS'] = 'NO'
       config.build_settings['GCC_WARN_ABOUT_DEPRECATED_FUNCTIONS'] = 'NO'
       config.build_settings['WARNING_CFLAGS'] = ['$(inherited)', '-Wno-deprecated-declarations', '-Wno-deprecated-implementations']
+      if target.name == 'Lynx' || target.name == 'PrimJS'
+        extra_headers = [
+          {json.dumps(str(primjs_root))},
+          {json.dumps(str(primjs_root / "src"))},
+          {json.dumps(str(primjs_root / "src/interpreter"))},
+          {json.dumps(str(primjs_root / "src/gc"))},
+          {json.dumps(str(primjs_root / "src/interpreter/quickjs/include"))},
+          {json.dumps(str(primjs_root / "src/napi"))},
+          {json.dumps(str(primjs_root / "src/napi/env"))},
+          {json.dumps(str(primjs_root / "src/napi/quickjs"))},
+          {json.dumps(str(primjs_root / "src/napi/jsc"))},
+        ]
+        existing = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
+        existing = [existing] unless existing.is_a?(Array)
+        config.build_settings['HEADER_SEARCH_PATHS'] = existing + extra_headers.map {{ |p| "\\\"#{{p}}\\\"" }}
+      end
     end
     if target.respond_to?(:source_build_phase) && target.source_build_phase
       target.source_build_phase.files.each do |file|
