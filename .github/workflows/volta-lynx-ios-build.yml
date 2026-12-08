@@ -1,0 +1,149 @@
+name: Volta iOS Lynx Pods Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag (preserving existing Android assets)'
+        required: false
+        default: 'volta-4.5-m6-ops'
+        type: string
+      version:
+        description: 'CocoaPods version for Lynx / LynxBase / LynxServiceAPI'
+        required: false
+        default: '4.5.0-volta-4.5-m6-ops'
+        type: string
+      primjs_ref:
+        description: 'Branch or tag of suisanka/primjs used for compilation headers'
+        required: false
+        default: 'volta-4.5'
+        type: string
+      publish_release:
+        description: 'Upload lynx-ios-pods-<release_tag>.zip to GitHub Release (preserves existing assets)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  ios-lynx-xcframeworks:
+    name: Build Lynx iOS XCFrameworks (${{ inputs.release_tag }})
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Checkout suisanka/lynx
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: lynx
+          fetch-depth: 1
+
+      - name: Checkout suisanka/primjs headers
+        uses: actions/checkout@v4
+        with:
+          repository: suisanka/primjs
+          ref: ${{ inputs.primjs_ref }}
+          persist-credentials: false
+          path: primjs
+          fetch-depth: 1
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Setup Ruby 3.3
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install Common Dependencies (GitHub Cache)
+        uses: ./lynx/.github/actions/common-deps
+        with:
+          cache-backend: 'github'
+
+      - name: Install CocoaPods via Bundler
+        working-directory: lynx
+        run: |
+          set -euo pipefail
+          bundle config set path .bundle
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bundle install
+
+      - name: Generate podspecs, animation capabilities, and lynx_core.js
+        working-directory: lynx
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eo pipefail
+          source tools/envsetup.sh
+          set -u
+          export LANG=en_US.UTF-8
+          python3 tools/ios_tools/cocoapods_publish_helper.py \
+            --prepare-build-metadata \
+            --version "$VERSION" \
+            --component all
+          python3 gfx/animation/capabilities/generate_animation_capabilities.py \
+            --input gfx/animation/capabilities/ios.json \
+            --output gfx/animation/capabilities/ios_animation_capabilities_generated.h
+          test -f Lynx.podspec
+          test -f LynxBase.podspec
+          test -f LynxServiceAPI.podspec
+          test -f platform/darwin/ios/JSAssets/release/lynx_core.js
+          grep -q "volta_spark_ops.cc" Lynx.podspec
+          echo "Verified volta_spark_ops.cc is present in generated Lynx.podspec"
+
+      - name: Build XCFrameworks, verify Volta C ABI via nm -gU, package & smoke test
+        working-directory: lynx
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -eo pipefail
+          source tools/envsetup.sh
+          set -u
+          export LANG=en_US.UTF-8
+          python3 tools/ios_tools/build_volta_ios_pods.py \
+            --lynx-root "$GITHUB_WORKSPACE/lynx" \
+            --primjs-root "$GITHUB_WORKSPACE/primjs" \
+            --work-dir "$GITHUB_WORKSPACE/ios-build-work" \
+            --dist-dir "$GITHUB_WORKSPACE/dist" \
+            --version "$VERSION" \
+            --release-tag "$RELEASE_TAG" \
+            --repository "$GITHUB_REPOSITORY"
+          ls -lh "$GITHUB_WORKSPACE/dist"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: volta-lynx-ios-${{ inputs.release_tag }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish iOS pods zip to GitHub Release (preserving existing assets)
+        if: ${{ inputs.publish_release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$GITHUB_WORKSPACE/dist/lynx-ios-pods-${RELEASE_TAG}.zip"
+          MANIFEST_FILE="$GITHUB_WORKSPACE/dist/ios-build-manifest-${RELEASE_TAG}.json"
+          test -f "$ZIP_FILE"
+          test -f "$MANIFEST_FILE"
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Upload with --clobber ONLY for the new iOS assets so all existing Android assets remain intact.
+            gh release upload "$RELEASE_TAG" "$ZIP_FILE" "$MANIFEST_FILE" -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$ZIP_FILE" "$MANIFEST_FILE" \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Lynx Volta ${RELEASE_TAG}" \
+              --notes "Volta custom Lynx iOS prebuilt XCFramework CocoaPods (${RELEASE_TAG})."
+          fi

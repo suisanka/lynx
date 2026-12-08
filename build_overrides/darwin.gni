@@ -84,10 +84,7 @@ Devtool_Native_includes =
                   "//PODS_ROOT/LynxBase",
                 ]) + PRIMJS_includes
 
-PrimJS_Qjs_Dep = [
-  "PrimJS/quickjs",
-  "4.5.0-alpha.5",
-]
+PrimJS_Qjs_Dep = "PrimJS/quickjs"
 Lepus_deps = [ PrimJS_Qjs_Dep ]
 
 devtool_extend_subspec = []
