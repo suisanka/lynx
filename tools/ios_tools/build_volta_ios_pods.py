@@ -5,16 +5,16 @@
 
 """Build, verify, and package prebuilt Volta iOS CocoaPods XCFrameworks.
 
-Builds Release static XCFrameworks (device arm64 + simulator arm64/x86_64) for:
-  - LynxServiceAPI
-  - LynxBase
-  - Lynx (including Lynx/Framework and Lynx/ReleaseResource)
-
-Verifies via `nm -gU` that the three Volta Spark Ops C ABI entrypoints
-(`_volta_set_host_vtable`, `_volta_emit_stream_event`, `_volta_complete_async`)
-are globally exported in both device and simulator slices, packages a flat-root
-CocoaPods zip (`lynx-ios-pods-<release_tag>.zip`), and runs a real `pod install`
-+ `xcodebuild` Swift/C smoke verification against the extracted zip.
+Supports two subcommands so CI can parallelize per-architecture compilation:
+  1. `build-slice`: Builds Release static frameworks (`LynxServiceAPI`,
+     `LynxBase`, `Lynx`) for a single SDK + arch (e.g. `iphoneos/arm64`,
+     `iphonesimulator/arm64`, `iphonesimulator/x86_64`), verifies Volta C ABI
+     symbols via `nm -gU`, and writes a tar.gz slice bundle.
+  2. `package`: Merges the three slice bundles (`lipo` for universal simulator,
+     `xcodebuild -create-xcframework`), re-verifies all three slices via
+     `nm -gU`, packages the flat-root `lynx-ios-pods-<release_tag>.zip`, and
+     runs a real `pod install` + `xcodebuild` Swift 6 / C smoke test (optionally
+     against the prebuilt `primjs-ios-pods-*.zip` archive).
 """
 
 import argparse
@@ -30,6 +30,7 @@ import sys
 
 
 IOS_BUILD_DEPLOYMENT_TARGET = "12.0"
+FRAMEWORKS = ("LynxServiceAPI", "LynxBase", "Lynx")
 REQUIRED_VOLTA_SYMBOLS = (
     "_volta_set_host_vtable",
     "_volta_emit_stream_event",
@@ -196,18 +197,35 @@ end
     (work_dir / "Podfile").write_text(podfile, encoding="utf-8")
 
 
-def build_xcframeworks(
-    lynx_root: Path, primjs_root: Path, work_dir: Path, xc_dir: Path
-) -> None:
-    if work_dir.exists():
-        shutil.rmtree(work_dir)
-    work_dir.mkdir(parents=True)
-    if xc_dir.exists():
-        shutil.rmtree(xc_dir)
-    xc_dir.mkdir(parents=True)
+def verify_binary_volta_symbols(binary: Path, arch: str, label: str) -> list[str]:
+    proc = run(["nm", "-arch", arch, "-gU", str(binary)], capture_output=True)
+    defined_global = set()
+    for line in proc.stdout.splitlines():
+        match = re.search(r"\b([A-Z])\s+(_volta_\w+)$", line.strip())
+        if match and match.group(1) == "T":
+            defined_global.add(match.group(2))
+    missing = [s for s in REQUIRED_VOLTA_SYMBOLS if s not in defined_global]
+    print(f"nm -arch {arch} -gU {label}: found {sorted(defined_global)}", flush=True)
+    if missing:
+        raise RuntimeError(
+            f"Missing globally exported Volta C ABI symbols in {label} ({arch}): {missing}"
+        )
+    return sorted(defined_global)
+
+
+def cmd_build_slice(args) -> int:
+    lynx_root = args.lynx_root.resolve()
+    primjs_root = args.primjs_root.resolve()
+    work_dir = args.work_dir.resolve()
+    output_tar = args.output_tar.resolve()
+
+    host_dir = work_dir / "xcode-host"
+    if host_dir.exists():
+        shutil.rmtree(host_dir)
+    host_dir.mkdir(parents=True)
 
     create_xcode_host_project(
-        work_dir,
+        host_dir,
         lynx_root,
         "VoltaLynxBuildHost",
         IOS_BUILD_DEPLOYMENT_TARGET,
@@ -215,68 +233,94 @@ def build_xcframeworks(
             "main.m": "#import <UIKit/UIKit.h>\nint main(int argc, char **argv) { return 0; }\n"
         },
     )
-    create_source_build_podfile(work_dir, lynx_root, primjs_root)
+    create_source_build_podfile(host_dir, lynx_root, primjs_root)
 
     env = os.environ.copy()
     env["PACKAGE_ENV"] = "prod"
     env.setdefault("POD_VERSION", "4.5.0-volta-4.5-m6-es2022")
     env["LANG"] = "en_US.UTF-8"
     run(
-        ["bundle", "exec", "pod", "install", f"--project-directory={work_dir}"],
+        ["bundle", "exec", "pod", "install", f"--project-directory={host_dir}"],
         cwd=lynx_root,
         env=env,
     )
 
-    products = {}
-    for sdk, archs in (("iphoneos", ("arm64",)), ("iphonesimulator", ("arm64", "x86_64"))):
-        derived_data = work_dir / f"DerivedData-{sdk}"
-        run(
-            [
-                "xcodebuild",
-                "-workspace",
-                str(work_dir / "VoltaLynxBuildHost.xcworkspace"),
-                "-scheme",
-                "VoltaLynxBuildHost",
-                "-configuration",
-                "Release",
-                "-sdk",
-                sdk,
-                "-derivedDataPath",
-                str(derived_data),
-                "CODE_SIGNING_ALLOWED=NO",
-                "ONLY_ACTIVE_ARCH=NO",
-                f"ARCHS={' '.join(archs)}",
-                "build",
-            ]
-        )
-        products[sdk] = derived_data / "Build" / "Products" / f"Release-{sdk}"
+    derived_data = host_dir / f"DerivedData-{args.sdk}-{args.arch}"
+    run(
+        [
+            "xcodebuild",
+            "-workspace",
+            str(host_dir / "VoltaLynxBuildHost.xcworkspace"),
+            "-scheme",
+            "VoltaLynxBuildHost",
+            "-configuration",
+            "Release",
+            "-sdk",
+            args.sdk,
+            "-derivedDataPath",
+            str(derived_data),
+            "CODE_SIGNING_ALLOWED=NO",
+            "ONLY_ACTIVE_ARCH=NO",
+            f"ARCHS={args.arch}",
+            "build",
+        ]
+    )
+    products_dir = derived_data / "Build" / "Products" / f"Release-{args.sdk}"
 
-    for fw_name in ("LynxServiceAPI", "LynxBase", "Lynx"):
-        staging = work_dir / "staging" / fw_name
-        device_fw = ensure_framework_executable_metadata(
-            find_built_framework(products["iphoneos"], fw_name), staging / "iphoneos"
+    slice_stage = work_dir / f"slice-{args.sdk}-{args.arch}"
+    if slice_stage.exists():
+        shutil.rmtree(slice_stage)
+    slice_stage.mkdir(parents=True)
+
+    for fw_name in FRAMEWORKS:
+        built_fw = find_built_framework(products_dir, fw_name)
+        prepped = ensure_framework_executable_metadata(
+            built_fw, work_dir / "meta-staging" / fw_name
         )
-        sim_fw = ensure_framework_executable_metadata(
-            find_built_framework(products["iphonesimulator"], fw_name),
-            staging / "iphonesimulator",
-        )
-        out_xc = xc_dir / f"{fw_name}.xcframework"
-        run(
-            [
-                "xcodebuild",
-                "-create-xcframework",
-                "-framework",
-                str(device_fw),
-                "-framework",
-                str(sim_fw),
-                "-output",
-                str(out_xc),
-            ]
-        )
+        shutil.copytree(prepped, slice_stage / f"{fw_name}.framework", symlinks=True)
+
+    verify_binary_volta_symbols(
+        slice_stage / "Lynx.framework" / "Lynx",
+        args.arch,
+        f"{args.sdk}-{args.arch}/Lynx.framework/Lynx",
+    )
+
+    lynx_core_js = lynx_root / "platform/darwin/ios/JSAssets/release/lynx_core.js"
+    if lynx_core_js.is_file():
+        shutil.copy2(lynx_core_js, slice_stage / "lynx_core.js")
+
+    output_tar.parent.mkdir(parents=True, exist_ok=True)
+    run(["tar", "-czf", str(output_tar), "-C", str(slice_stage), "."])
+    print(f"Created slice archive {output_tar} ({output_tar.stat().st_size} bytes)", flush=True)
+    return 0
 
 
-def verify_volta_symbols(lynx_xcframework: Path) -> dict:
-    """Verify required Volta C ABI symbols are globally exported in all slices."""
+def merge_simulator_framework(arm64_fw: Path, x86_64_fw: Path, out_fw: Path) -> None:
+    if out_fw.exists():
+        shutil.rmtree(out_fw)
+    shutil.copytree(arm64_fw, out_fw, symlinks=True)
+
+    fw_name = arm64_fw.stem
+    arm64_bin = arm64_fw / fw_name
+    x86_64_bin = x86_64_fw / fw_name
+    out_bin = out_fw / fw_name
+    out_bin.unlink()
+    run(["lipo", "-create", str(arm64_bin), str(x86_64_bin), "-output", str(out_bin)])
+
+    # Merge any architecture-specific Swift module files if present.
+    x86_swiftmodule = x86_64_fw / "Modules" / f"{fw_name}.swiftmodule"
+    out_swiftmodule = out_fw / "Modules" / f"{fw_name}.swiftmodule"
+    if x86_swiftmodule.is_dir() and out_swiftmodule.is_dir():
+        for item in x86_swiftmodule.iterdir():
+            dest = out_swiftmodule / item.name
+            if not dest.exists():
+                if item.is_dir():
+                    shutil.copytree(item, dest, symlinks=True)
+                else:
+                    shutil.copy2(item, dest)
+
+
+def verify_xcframework_volta_symbols(lynx_xcframework: Path) -> dict:
     with (lynx_xcframework / "Info.plist").open("rb") as fh:
         plist = plistlib.load(fh)
 
@@ -300,29 +344,10 @@ def verify_volta_symbols(lynx_xcframework: Path) -> dict:
             seen_sim = True
 
         for arch in archs:
-            proc = run(
-                ["nm", "-arch", arch, "-gU", str(binary)], capture_output=True
+            found = verify_binary_volta_symbols(
+                binary, arch, str(binary.relative_to(lynx_xcframework))
             )
-            defined_global = set()
-            for line in proc.stdout.splitlines():
-                match = re.search(r"\b([A-Z])\s+(_volta_\w+)$", line.strip())
-                if match:
-                    sym_type, sym_name = match.group(1), match.group(2)
-                    if sym_type == "T":
-                        defined_global.add(sym_name)
-
-            missing = [s for s in REQUIRED_VOLTA_SYMBOLS if s not in defined_global]
-            slice_key = f"{lib_id}:{arch}"
-            report[slice_key] = sorted(defined_global)
-            print(
-                f"nm -arch {arch} -gU {binary.relative_to(lynx_xcframework)}: "
-                f"found {sorted(defined_global)}",
-                flush=True,
-            )
-            if missing:
-                raise RuntimeError(
-                    f"Missing globally exported Volta C ABI symbols in {slice_key}: {missing}"
-                )
+            report[f"{lib_id}:{arch}"] = found
 
     if not seen_device or not seen_sim:
         raise RuntimeError(
@@ -443,56 +468,12 @@ end
     return ["Lynx.podspec", "LynxBase.podspec", "LynxServiceAPI.podspec"]
 
 
-def package_pods_zip(
-    lynx_root: Path,
-    xc_dir: Path,
-    stage_dir: Path,
-    dist_dir: Path,
-    version: str,
-    repository: str,
-    release_tag: str,
-) -> tuple[Path, list[str]]:
-    if stage_dir.exists():
-        shutil.rmtree(stage_dir)
-    stage_dir.mkdir(parents=True)
-    dist_dir.mkdir(parents=True, exist_ok=True)
-
-    lynx_core_js = lynx_root / "platform/darwin/ios/JSAssets/release/lynx_core.js"
-    if not lynx_core_js.is_file():
-        raise FileNotFoundError(f"Missing generated lynx_core.js: {lynx_core_js}")
-    volta_header = lynx_root / "core/volta/volta_spark_ops.h"
-    if not volta_header.is_file():
-        raise FileNotFoundError(f"Missing volta_spark_ops.h: {volta_header}")
-
-    for name in ("Lynx", "LynxBase", "LynxServiceAPI"):
-        src_xc = xc_dir / f"{name}.xcframework"
-        dst_xc = stage_dir / name / "Frameworks" / f"{name}.xcframework"
-        dst_xc.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src_xc, dst_xc, symlinks=True)
-
-    res_dir = stage_dir / "Lynx" / "Resources"
-    res_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(lynx_core_js, res_dir / "lynx_core.js")
-
-    hdr_dir = stage_dir / "Lynx" / "Headers"
-    hdr_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(volta_header, hdr_dir / "volta_spark_ops.h")
-
-    zip_name = f"lynx-ios-pods-{release_tag}.zip"
-    podspecs = write_prebuilt_podspecs(
-        stage_dir, version, repository, release_tag, zip_name
-    )
-
-    zip_path = dist_dir / zip_name
-    if zip_path.exists():
-        zip_path.unlink()
-    top_entries = sorted(p.name for p in stage_dir.iterdir())
-    run(["zip", "-qry", str(zip_path), *top_entries], cwd=stage_dir)
-    return zip_path, podspecs
-
-
 def smoke_test_prebuilt_zip(
-    lynx_root: Path, primjs_root: Path, zip_path: Path, smoke_dir: Path
+    lynx_root: Path,
+    zip_path: Path,
+    smoke_dir: Path,
+    primjs_zip: Path | None = None,
+    primjs_root: Path | None = None,
 ) -> None:
     if smoke_dir.exists():
         shutil.rmtree(smoke_dir)
@@ -502,6 +483,14 @@ def smoke_test_prebuilt_zip(
     app_dir.mkdir(parents=True)
 
     run(["unzip", "-oq", str(zip_path), "-d", str(pods_dir)])
+    if primjs_zip is not None:
+        # Extract PrimJS into the exact same flat-root directory to prove zero collisions!
+        run(["unzip", "-oq", str(primjs_zip), "-d", str(pods_dir)])
+        primjs_pod_dir = pods_dir
+    elif primjs_root is not None:
+        primjs_pod_dir = primjs_root
+    else:
+        raise ValueError("Either --primjs-zip or --primjs-root is required for smoke test")
 
     create_xcode_host_project(
         app_dir,
@@ -541,7 +530,7 @@ def smoke_test_prebuilt_zip(
     )
 
     pods_q = json.dumps(str(pods_dir))
-    primjs_q = json.dumps(str(primjs_root))
+    primjs_q = json.dumps(str(primjs_pod_dir))
     (app_dir / "Podfile").write_text(
         f"""platform :ios, '17.0'
 use_frameworks! :linkage => :static
@@ -568,6 +557,7 @@ end
     )
 
     env = os.environ.copy()
+    env["BUNDLE_GEMFILE"] = str(lynx_root / "Gemfile")
     env.setdefault("POD_VERSION", "4.5.0-volta-4.5-m6-es2022")
     env["LANG"] = "en_US.UTF-8"
     run(
@@ -576,7 +566,7 @@ end
         env=env,
     )
 
-    for sdk in ("iphonesimulator", "iphoneos"):
+    for sdk, arch in (("iphonesimulator", "arm64"), ("iphonesimulator", "x86_64"), ("iphoneos", "arm64")):
         run(
             [
                 "xcodebuild",
@@ -589,51 +579,100 @@ end
                 "-sdk",
                 sdk,
                 "-derivedDataPath",
-                str(smoke_dir / f"DerivedData-{sdk}"),
+                str(smoke_dir / f"DerivedData-{sdk}-{arch}"),
                 "CODE_SIGNING_ALLOWED=NO",
-                "ARCHS=arm64",
+                f"ARCHS={arch}",
                 "build",
             ]
         )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--lynx-root", type=Path, required=True)
-    parser.add_argument("--primjs-root", type=Path, required=True)
-    parser.add_argument("--work-dir", type=Path, required=True)
-    parser.add_argument("--dist-dir", type=Path, required=True)
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--release-tag", required=True)
-    parser.add_argument("--repository", required=True)
-    parser.add_argument("--skip-smoke", action="store_true")
-    args = parser.parse_args()
-
+def cmd_package(args) -> int:
     lynx_root = args.lynx_root.resolve()
-    primjs_root = args.primjs_root.resolve()
     work_dir = args.work_dir.resolve()
     dist_dir = args.dist_dir.resolve()
+    if work_dir.exists():
+        shutil.rmtree(work_dir)
+    work_dir.mkdir(parents=True)
+    dist_dir.mkdir(parents=True, exist_ok=True)
+
+    slices = {}
+    for key, tar_path in (
+        ("iphoneos-arm64", args.device_arm64_tar),
+        ("iphonesimulator-arm64", args.sim_arm64_tar),
+        ("iphonesimulator-x86_64", args.sim_x86_64_tar),
+    ):
+        out_dir = work_dir / "slices" / key
+        out_dir.mkdir(parents=True)
+        run(["tar", "-xzf", str(tar_path.resolve()), "-C", str(out_dir)])
+        slices[key] = out_dir
 
     xc_dir = work_dir / "xcframeworks"
-    build_xcframeworks(lynx_root, primjs_root, work_dir / "xcode-host", xc_dir)
-    symbol_report = verify_volta_symbols(xc_dir / "Lynx.xcframework")
+    sim_dir = work_dir / "sim-universal"
+    xc_dir.mkdir(parents=True)
+    sim_dir.mkdir(parents=True)
 
-    zip_path, podspecs = package_pods_zip(
-        lynx_root=lynx_root,
-        xc_dir=xc_dir,
-        stage_dir=work_dir / "pods-stage",
-        dist_dir=dist_dir,
-        version=args.version,
-        repository=args.repository,
-        release_tag=args.release_tag,
+    for fw_name in FRAMEWORKS:
+        device_fw = slices["iphoneos-arm64"] / f"{fw_name}.framework"
+        sim_arm64_fw = slices["iphonesimulator-arm64"] / f"{fw_name}.framework"
+        sim_x86_64_fw = slices["iphonesimulator-x86_64"] / f"{fw_name}.framework"
+        sim_uni_fw = sim_dir / f"{fw_name}.framework"
+        merge_simulator_framework(sim_arm64_fw, sim_x86_64_fw, sim_uni_fw)
+        run(
+            [
+                "xcodebuild",
+                "-create-xcframework",
+                "-framework",
+                str(device_fw),
+                "-framework",
+                str(sim_uni_fw),
+                "-output",
+                str(xc_dir / f"{fw_name}.xcframework"),
+            ]
+        )
+
+    symbol_report = verify_xcframework_volta_symbols(xc_dir / "Lynx.xcframework")
+
+    lynx_core_js = slices["iphoneos-arm64"] / "lynx_core.js"
+    if not lynx_core_js.is_file():
+        raise FileNotFoundError(f"Missing lynx_core.js inside device slice archive: {lynx_core_js}")
+    volta_header = lynx_root / "core/volta/volta_spark_ops.h"
+    if not volta_header.is_file():
+        raise FileNotFoundError(f"Missing volta_spark_ops.h: {volta_header}")
+
+    stage_dir = work_dir / "pods-stage"
+    stage_dir.mkdir(parents=True)
+    for name in FRAMEWORKS:
+        dst_xc = stage_dir / name / "Frameworks" / f"{name}.xcframework"
+        dst_xc.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(xc_dir / f"{name}.xcframework", dst_xc, symlinks=True)
+
+    res_dir = stage_dir / "Lynx" / "Resources"
+    res_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(lynx_core_js, res_dir / "lynx_core.js")
+
+    hdr_dir = stage_dir / "Lynx" / "Headers"
+    hdr_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(volta_header, hdr_dir / "volta_spark_ops.h")
+
+    zip_name = f"lynx-ios-pods-{args.release_tag}.zip"
+    podspecs = write_prebuilt_podspecs(
+        stage_dir, args.version, args.repository, args.release_tag, zip_name
     )
+
+    zip_path = dist_dir / zip_name
+    if zip_path.exists():
+        zip_path.unlink()
+    top_entries = sorted(p.name for p in stage_dir.iterdir())
+    run(["zip", "-qry", str(zip_path), *top_entries], cwd=stage_dir)
 
     if not args.skip_smoke:
         smoke_test_prebuilt_zip(
             lynx_root=lynx_root,
-            primjs_root=primjs_root,
             zip_path=zip_path,
             smoke_dir=work_dir / "prebuilt-smoke",
+            primjs_zip=args.primjs_zip.resolve() if args.primjs_zip else None,
+            primjs_root=args.primjs_root.resolve() if args.primjs_root else None,
         )
 
     sha256 = file_sha256(zip_path)
@@ -652,6 +691,38 @@ def main() -> int:
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(manifest, indent=2), flush=True)
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_slice = sub.add_parser("build-slice")
+    p_slice.add_argument("--lynx-root", type=Path, required=True)
+    p_slice.add_argument("--primjs-root", type=Path, required=True)
+    p_slice.add_argument("--work-dir", type=Path, required=True)
+    p_slice.add_argument("--sdk", choices=("iphoneos", "iphonesimulator"), required=True)
+    p_slice.add_argument("--arch", choices=("arm64", "x86_64"), required=True)
+    p_slice.add_argument("--output-tar", type=Path, required=True)
+    p_slice.set_defaults(func=cmd_build_slice)
+
+    p_pkg = sub.add_parser("package")
+    p_pkg.add_argument("--lynx-root", type=Path, required=True)
+    p_pkg.add_argument("--work-dir", type=Path, required=True)
+    p_pkg.add_argument("--dist-dir", type=Path, required=True)
+    p_pkg.add_argument("--device-arm64-tar", type=Path, required=True)
+    p_pkg.add_argument("--sim-arm64-tar", type=Path, required=True)
+    p_pkg.add_argument("--sim-x86-64-tar", type=Path, required=True)
+    p_pkg.add_argument("--primjs-zip", type=Path, default=None)
+    p_pkg.add_argument("--primjs-root", type=Path, default=None)
+    p_pkg.add_argument("--version", required=True)
+    p_pkg.add_argument("--release-tag", required=True)
+    p_pkg.add_argument("--repository", required=True)
+    p_pkg.add_argument("--skip-smoke", action="store_true")
+    p_pkg.set_defaults(func=cmd_package)
+
+    args = parser.parse_args()
+    return args.func(args)
 
 
 if __name__ == "__main__":

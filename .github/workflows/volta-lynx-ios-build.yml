@@ -18,8 +18,13 @@ on:
         required: false
         default: 'volta-4.5'
         type: string
+      primjs_pods_url:
+        description: 'Prebuilt PrimJS iOS pods zip URL for combined end-to-end smoke verification'
+        required: false
+        default: 'https://github.com/suisanka/primjs/releases/download/volta-4.5-m6-es2022/primjs-ios-pods-volta-4.5-m6-es2022.zip'
+        type: string
       publish_release:
-        description: 'Upload lynx-ios-pods-<release_tag>.zip to GitHub Release (preserves existing assets)'
+        description: 'Upload lynx-ios-pods-<release_tag>.zip to GitHub Release (preserving existing assets)'
         required: false
         default: true
         type: boolean
@@ -41,10 +46,23 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
-  ios-lynx-xcframeworks:
-    name: Build Lynx iOS XCFrameworks (${{ inputs.release_tag }})
+  build-slice:
+    name: Build iOS slice (${{ matrix.slice_id }})
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 120
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slice_id: iphoneos-arm64
+            sdk: iphoneos
+            arch: arm64
+          - slice_id: iphonesimulator-arm64
+            sdk: iphonesimulator
+            arch: arm64
+          - slice_id: iphonesimulator-x86_64
+            sdk: iphonesimulator
+            arch: x86_64
     steps:
       - name: Checkout suisanka/lynx
         uses: actions/checkout@v4
@@ -105,23 +123,90 @@ jobs:
           test -f LynxServiceAPI.podspec
           test -f platform/darwin/ios/JSAssets/release/lynx_core.js
           grep -q "volta_spark_ops.cc" Lynx.podspec
-          echo "Verified volta_spark_ops.cc is present in generated Lynx.podspec"
 
-      - name: Build XCFrameworks, verify Volta C ABI via nm -gU, package & smoke test
+      - name: Compile slice ${{ matrix.slice_id }} & verify Volta C ABI
         working-directory: lynx
-        env:
-          VERSION: ${{ inputs.version }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -eo pipefail
           source tools/envsetup.sh
           set -u
           export LANG=en_US.UTF-8
-          python3 tools/ios_tools/build_volta_ios_pods.py \
+          python3 tools/ios_tools/build_volta_ios_pods.py build-slice \
             --lynx-root "$GITHUB_WORKSPACE/lynx" \
             --primjs-root "$GITHUB_WORKSPACE/primjs" \
-            --work-dir "$GITHUB_WORKSPACE/ios-build-work" \
+            --work-dir "$GITHUB_WORKSPACE/ios-slice-work" \
+            --sdk "${{ matrix.sdk }}" \
+            --arch "${{ matrix.arch }}" \
+            --output-tar "$GITHUB_WORKSPACE/slice-${{ matrix.slice_id }}.tar.gz"
+
+      - name: Upload slice artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lynx-ios-slice-${{ matrix.slice_id }}
+          path: slice-${{ matrix.slice_id }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  package-and-publish:
+    name: Package XCFrameworks, verify nm -gU, smoke test & publish
+    needs: build-slice
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout suisanka/lynx
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: lynx
+          fetch-depth: 1
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Setup Ruby 3.3
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install CocoaPods via Bundler
+        working-directory: lynx
+        run: |
+          set -euo pipefail
+          bundle config set path .bundle
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bundle install
+
+      - name: Download compiled slice artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: slices
+          pattern: lynx-ios-slice-*
+          merge-multiple: true
+
+      - name: Download prebuilt PrimJS iOS pods zip for combined smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "${{ inputs.primjs_pods_url }}" -o "$GITHUB_WORKSPACE/primjs-ios-pods.zip"
+          ls -lh "$GITHUB_WORKSPACE/primjs-ios-pods.zip"
+
+      - name: Assemble XCFrameworks, verify Volta C ABI via nm -gU, package & smoke test
+        working-directory: lynx
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          export LANG=en_US.UTF-8
+          python3 tools/ios_tools/build_volta_ios_pods.py package \
+            --lynx-root "$GITHUB_WORKSPACE/lynx" \
+            --work-dir "$GITHUB_WORKSPACE/ios-pkg-work" \
             --dist-dir "$GITHUB_WORKSPACE/dist" \
+            --device-arm64-tar "$GITHUB_WORKSPACE/slices/slice-iphoneos-arm64.tar.gz" \
+            --sim-arm64-tar "$GITHUB_WORKSPACE/slices/slice-iphonesimulator-arm64.tar.gz" \
+            --sim-x86-64-tar "$GITHUB_WORKSPACE/slices/slice-iphonesimulator-x86_64.tar.gz" \
+            --primjs-zip "$GITHUB_WORKSPACE/primjs-ios-pods.zip" \
             --version "$VERSION" \
             --release-tag "$RELEASE_TAG" \
             --repository "$GITHUB_REPOSITORY"
