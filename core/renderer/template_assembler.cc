@@ -242,6 +242,9 @@ TemplateAssembler::~TemplateAssembler() {
   LOGI(GetLogContext() << " TemplateAssembler::Release url:" << url_
                        << " this:" << this);
   ForEachEntry([](const auto& entry) { entry->DetachNapiEnvironment(); });
+  // Finish all NAPI finalizers before disconnecting shared runtimes. Releasing
+  // entries in the base destructor can still trigger GC callbacks.
+  ForEachEntry([](const auto& entry) { entry->DetachTemplateAssembler(); });
 };
 
 void TemplateAssembler::TriggerVmGC() {
@@ -749,6 +752,8 @@ void TemplateAssembler::RenderTemplateForFiber(
         context, kRenderPage, runtime::kMessageEventTypeRenderPage, false,
         data.GetValue(), std::move(render_options));
   } else {
+    page_proxy_.RestoreFiberSSREventListeners();
+
     // When Hydrating SSR page, the extreme_parsed_style flag has to be cleared
     // to make element do full CSS resolving when the classes is updated after
     // hydrated.

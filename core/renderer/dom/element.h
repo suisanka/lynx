@@ -62,6 +62,9 @@
 #include "core/renderer/utils/base/tasm_constants.h"
 
 namespace lynx {
+namespace css {
+class StyleSheetScope;
+}  // namespace css
 namespace gfx {
 class Matrix44;
 }  // namespace gfx
@@ -355,6 +358,8 @@ class Element : public lepus::RefCounted,
   // |animation_name|. Used to classify a newly created Animation's origin.
   bool HasImperativeAnimationMetadata(const base::String& animation_name) const;
   Element* parent() const { return parent_; }
+  bool HasShadowRoot() const { return shadow_root_ != nullptr; }
+  css::StyleSheetScope* ShadowStyleScope() const { return shadow_root_.get(); }
   Element* next_sibling() const { return Sibling(1); }
   Element* previous_sibling() const { return Sibling(-1); }
   virtual Element* Sibling(int offset) const;
@@ -567,6 +572,7 @@ class Element : public lepus::RefCounted,
   void FiberAddPiperEvent(
       const base::String& type, const base::String& name,
       std::vector<std::pair<base::String, lepus::Value>> piper_event_content);
+  void RestoreSSREventListeners();
 
   /**
    * Element API for adding config.
@@ -1072,7 +1078,10 @@ class Element : public lepus::RefCounted,
   bool enable_new_animator() { return enable_new_animator_; }
   bool supports_platform_animation_routing() const;
   bool use_cpp_animation_builder() const;
-  bool HasRoutedTransformTransition() const;
+  bool CanRouteLegacyTransition(CSSPropertyID id);
+  bool HasRoutedTransition(CSSPropertyID id) const;
+  bool HasLegacyKeyframeEffect(CSSPropertyID id) const;
+  void UpdateLegacyPlatformTransitionKeyframeOverrides(const StyleMap& styles);
 
   PropertiesResolvingStatus GenerateRootPropertyStatus() const;
 
@@ -1292,7 +1301,7 @@ class Element : public lepus::RefCounted,
                                   const tasm::CSSValue& value);
   void ResetElementPreviousStyle(CSSPropertyID css_id);
 
-  std::optional<CSSValue> GetElementPreviousStyle(tasm::CSSPropertyID css_id);
+  const CSSValue* FindElementPreviousStyle(CSSPropertyID id) const;
 
   virtual std::optional<CSSValue> GetElementStyle(tasm::CSSPropertyID css_id);
 
@@ -1334,6 +1343,7 @@ class Element : public lepus::RefCounted,
   void DispatchAnimationEventsForNewPipeline(
       const animation::AnimationEventRecordsForNewPipeline& event_records);
   void UpdateFinalStyleMap(const StyleMap& styles);
+  void RestoreAnimatedStyle(CSSPropertyID id);
   virtual void MarkLayoutInElementTextMeasurerPropertyIfNeeded(
       CSSPropertyID id) {}
   // Hook for subclasses to replay element-specific derived style state.
@@ -1872,6 +1882,13 @@ class Element : public lepus::RefCounted,
   virtual void OnNodeAdded(Element* child);
   virtual void OnNodeRemoved(Element* child);
   virtual void OnEventHandlersChanged(const base::String& name) {}
+  void AddJSEventListener(const std::string& event_name,
+                          const event::EventListener::Options& event_options,
+                          const std::string& handler_name);
+  void AddPiperEventListener(
+      const std::string& event_name,
+      const event::EventListener::Options& event_options,
+      std::vector<std::pair<base::String, lepus::Value>> piper_event_content);
   // Called after layout info for the visited subtree has been updated.
   virtual void OnSubtreeLayoutUpdated(PipelineOptions* options) {}
 
@@ -2395,6 +2412,9 @@ class Element : public lepus::RefCounted,
 
   // relevant to hierarchy
   Element* parent_{nullptr};
+  std::unique_ptr<css::StyleSheetScope> shadow_root_;
+
+  friend class ElementManager;
 
   std::unique_ptr<starlight::ComputedCSSStyle> base_css_style_;
   std::unique_ptr<starlight::ComputedCSSStyle> platform_css_style_;
@@ -2550,6 +2570,8 @@ class Element : public lepus::RefCounted,
   bool is_compose_layout_{false};
 
  private:
+  const CSSValue* FindElementStyle(CSSPropertyID id) const;
+  const CSSValue* FindLegacyElementStyle(CSSPropertyID id) const;
   bool FlushCustomLayoutFunctions();
 
   void EnsureExplicitChildActionsForInsertion(

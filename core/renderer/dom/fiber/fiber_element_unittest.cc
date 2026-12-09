@@ -1188,6 +1188,87 @@ void AddLifecycleKeyframes(SharedCSSFragmentWrapper& sheet, double opacity,
 }
 }  // namespace
 
+TEST_P(FiberElementTest, ShadowStyleSheetBindingsManageIndependentLists) {
+  auto entry = std::make_shared<TemplateEntry>();
+  ASSERT_TRUE(
+      entry->template_bundle_
+          .FromLynxML("<!doctype lynx><lynx><style>.target {}</style><script "
+                      "thread=main>void 0;</script></lynx>",
+                      "test.lynxml")
+          .empty());
+  manager->SetConfig(entry->template_bundle_.GetPageConfig());
+  tasm->template_entries_[DEFAULT_ENTRY_NAME] = entry;
+
+  auto runtime = CreateRendererRuntime(tasm.get());
+  Renderer::RegisterBuiltin(runtime.get(), ArchOption::FIBER_ARCH);
+  auto host = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  auto unattached = manager->CreateFiberView();
+  auto document_sheet = MakeLifecycleSheet();
+  auto shared_sheet = MakeLifecycleSheet();
+  runtime->SetGlobalData("host", lepus::Value(host));
+  runtime->SetGlobalData("sibling", lepus::Value(sibling));
+  runtime->SetGlobalData("unattached", lepus::Value(unattached));
+  runtime->SetGlobalData("documentSheet", lepus::Value(document_sheet));
+  runtime->SetGlobalData("sharedSheet", lepus::Value(shared_sheet));
+  const auto eval = [&](const char* source) {
+    lepus::Value result;
+    EXPECT_TRUE(runtime::MTSRuntime::ToQuickContext(runtime.get())
+                    ->EvalBuf(source, strlen(source), result, "scope-api.js"))
+        << source;
+    return result;
+  };
+
+  ASSERT_TRUE(eval("__AttachShadowRoot(host)").Bool());
+  ASSERT_TRUE(eval("__AttachShadowRoot(sibling)").Bool());
+  ASSERT_NE(host->ShadowStyleScope(), nullptr);
+  EXPECT_EQ(host->data_model()->ShadowStyleScope(), host->ShadowStyleScope());
+  EXPECT_EQ(host->ShadowStyleScope()->host(), host->data_model());
+  EXPECT_EQ(unattached->data_model()->ShadowStyleScope(), nullptr);
+  EXPECT_FALSE(eval("__AttachShadowRoot(host)").Bool());
+  EXPECT_FALSE(eval("__AttachShadowRoot(null)").Bool());
+  EXPECT_FALSE(eval("__AttachShadowRoot(sharedSheet)").Bool());
+
+  eval(
+      "__AdoptStyleSheet(documentSheet);"
+      "__AdoptStyleSheet(host, sharedSheet);"
+      "__AdoptStyleSheet(sibling, sharedSheet)");
+  using SheetList = std::vector<fml::RefPtr<SharedCSSFragmentWrapper>>;
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), SheetList{document_sheet});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()),
+            SheetList{shared_sheet});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(sibling.get()),
+            SheetList{shared_sheet});
+
+  ASSERT_TRUE(eval("__ReplaceStyleSheets(host, [sharedSheet, "
+                   "'.target { opacity: 0.6; }'])")
+                  .Bool());
+  const auto replacement = manager->GetAdoptedStyleSheets(host.get());
+  ASSERT_EQ(replacement.size(), 2u);
+  EXPECT_EQ(replacement.front(), shared_sheet);
+  ASSERT_TRUE(replacement.back()->fragment_);
+
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(host, [documentSheet, 1])").Bool());
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(null, [])").Bool());
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(unattached, [])").Bool());
+  eval("__AdoptStyleSheet(unattached, sharedSheet)");
+  EXPECT_FALSE(eval("__RemoveStyleSheet(unattached, documentSheet)").Bool());
+  EXPECT_FALSE(unattached->HasShadowRoot());
+  EXPECT_FALSE(manager->HasAdoptedStyleSheets(unattached.get()));
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(unattached.get()).empty());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), replacement);
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), SheetList{document_sheet});
+
+  ASSERT_TRUE(eval("__RemoveStyleSheet(sibling, sharedSheet)").Bool());
+  EXPECT_FALSE(eval("__RemoveStyleSheet(sibling, sharedSheet)").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(sibling.get()).empty());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), replacement);
+  ASSERT_TRUE(eval("__RemoveStyleSheet(documentSheet)").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets().empty());
+  ASSERT_TRUE(eval("__ReplaceStyleSheets(host, [])").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(host.get()).empty());
+}
+
 TEST_P(FiberElementTest, RemoveStyleSheetRestoresNodesAndKeepsOtherSheets) {
   for (bool new_styling : {false, true}) {
     SCOPED_TRACE(new_styling);
@@ -1267,6 +1348,45 @@ TEST_P(FiberElementTest, RemoveStyleSheetValidatesHandlesBeforeMutation) {
     EXPECT_EQ(manager->GetAdoptedStyleSheets(),
               (std::vector<fml::RefPtr<SharedCSSFragmentWrapper>>{adopted}));
   }
+}
+
+TEST_P(FiberElementTest, AdoptStyleSheetForEachAdoptsPageSheetsInOrder) {
+  auto runtime = CreateRendererRuntime(tasm.get());
+  Renderer::RegisterBuiltin(runtime.get(), ArchOption::FIBER_ARCH);
+  auto host = manager->CreateFiberView();
+  auto unattached = manager->CreateFiberView();
+  auto sheet_a = MakeLifecycleSheet();
+  auto sheet_b = MakeLifecycleSheet();
+  runtime->SetGlobalData("host", lepus::Value(host));
+  runtime->SetGlobalData("unattached", lepus::Value(unattached));
+  runtime->SetGlobalData("sheetA", lepus::Value(sheet_a));
+  runtime->SetGlobalData("sheetB", lepus::Value(sheet_b));
+  const auto eval = [&](const char* source) {
+    lepus::Value result;
+    EXPECT_TRUE(runtime::MTSRuntime::ToQuickContext(runtime.get())
+                    ->EvalBuf(source, strlen(source), result, "adopt-api.js"))
+        << source;
+    return result;
+  };
+
+  ASSERT_TRUE(eval("__AttachShadowRoot(host)").Bool());
+  eval("[sheetA, sheetB].forEach(__AdoptStyleSheet)");
+  using SheetList = std::vector<fml::RefPtr<SharedCSSFragmentWrapper>>;
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), (SheetList{sheet_a, sheet_b}));
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(host.get()).empty());
+
+  eval(
+      "__AdoptStyleSheet(host, sheetA, 0);"
+      "__AdoptStyleSheet(unattached, sheetA);"
+      "__AdoptStyleSheet(host)");
+  EXPECT_FALSE(manager->HasAdoptedStyleSheets(unattached.get()));
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(unattached.get()).empty());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(host.get()).empty());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), (SheetList{sheet_a, sheet_b}));
+
+  eval("__AdoptStyleSheet(host, sheetB)");
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), SheetList{sheet_b});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), (SheetList{sheet_a, sheet_b}));
 }
 
 TEST_P(FiberElementTest, RemoveStyleSheetClearsPendingInvalidations) {
@@ -22971,6 +23091,176 @@ TEST_P(FiberElementTest, UnifiedPipelineFiberFlushMergesResolveTargets) {
   EXPECT_TRUE(options->resolve_requested);
   EXPECT_EQ(options->target_node, parent->impl_id());
 }
+
+class ElementAnimatePipelineTest : public FiberElementTest {
+ protected:
+  void SetUp() override {
+    FiberElementTest::SetUp();
+    manager->SetEnableNewAnimatorFiber(true);
+    context_ = runtime::MTSRuntime::CreateContext(
+        runtime::ContextType::LepusNGContextType);
+    ASSERT_TRUE(context_);
+    context_->Initialize();
+    context_->SetGlobalData(
+        BASE_STATIC_STRING(tasm::kTemplateAssembler),
+        lepus::Value(static_cast<runtime::MTSRuntime::Delegate*>(tasm.get())));
+    mts_context_ = runtime::MTSRuntime::ToQuickContext(context_.get());
+    ASSERT_NE(mts_context_, nullptr);
+  }
+
+  void Animate(const fml::RefPtr<Element>& element) {
+    auto frames = lepus::Dictionary::Create();
+    for (const auto& [offset, opacity] :
+         {std::pair{"0%", "0.2"}, std::pair{"100%", "0.8"}}) {
+      auto frame = lepus::Dictionary::Create();
+      frame->SetValue("opacity", lepus::Value(opacity));
+      frames->SetValue(offset, lepus::Value(frame));
+    }
+    auto timing = lepus::Dictionary::Create();
+    timing->SetValue("duration", lepus::Value(1000));
+    auto animation = lepus::CArray::Create();
+    animation->push_back(lepus::Value(static_cast<int32_t>(
+        runtime::js::JavaScriptElement::AnimationOperation::START)));
+    animation->push_back(lepus::Value("fade"));
+    animation->push_back(lepus::Value(frames));
+    animation->push_back(lepus::Value(timing));
+    lepus::Value args[] = {lepus::Value(element), lepus::Value(animation)};
+    RendererFunctions::ElementAnimate(mts_context_, args, 2);
+  }
+
+  std::shared_ptr<runtime::MTSRuntime> context_;
+  runtime::MTSContext* mts_context_ = nullptr;
+};
+
+TEST_P(ElementAnimatePipelineTest, DefersFirstRenderToEnclosingPipeline) {
+  tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(true);
+  auto options = std::make_shared<PipelineOptions>();
+  options->is_first_screen = true;
+  options->need_timestamps = true;
+  auto* context = tasm->CreateAndUpdateCurrentPipelineContext(options);
+  ASSERT_NE(context, nullptr);
+
+  auto page = manager->CreateFiberPage("page", 11);
+  auto animated = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  page->InsertNode(animated);
+  page->InsertNode(sibling);
+  RendererFunctions::FiberFlushElementTree(mts_context_, nullptr, 0);
+  ASSERT_TRUE(options->resolve_requested);
+  ASSERT_EQ(options->target_node, PipelineOptions::kInvalidTargetNodeId);
+  Animate(animated);
+
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), context);
+  EXPECT_EQ(context->GetOptions(), options);
+  EXPECT_TRUE(options->resolve_requested);
+  EXPECT_EQ(options->target_node, PipelineOptions::kInvalidTargetNodeId);
+  EXPECT_FALSE(tasm_mediator.dispatch_layout_updates_called_);
+  EXPECT_TRUE(platform_impl_->captured_create_tags_map_.empty());
+
+  tasm->RunPixelPipeline();
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), nullptr);
+  EXPECT_TRUE(tasm_mediator.dispatch_layout_updates_called_);
+  EXPECT_TRUE(options->is_first_screen);
+  EXPECT_TRUE(options->has_layout);
+  platform_impl_->Flush();
+  EXPECT_TRUE(HasCapturePlatformNodeTag(animated->impl_id(), "view"));
+  EXPECT_TRUE(HasCapturePlatformNodeTag(sibling->impl_id(), "view"));
+  ASSERT_NE(animated->css_keyframe_manager_, nullptr);
+  EXPECT_EQ(animated->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+}
+
+TEST_P(ElementAnimatePipelineTest, FirstResolveTargetsOnlyAnimatedNode) {
+  tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(true);
+  auto page = manager->CreateFiberPage("page", 11);
+  auto animated = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  page->InsertNode(animated);
+  page->InsertNode(sibling);
+  page->FlushActionsAsRoot();
+  manager->painting_context()->OnFirstScreen();
+  platform_impl_->Flush();
+
+  auto options = std::make_shared<PipelineOptions>();
+  auto* context = tasm->CreateAndUpdateCurrentPipelineContext(options);
+  ASSERT_NE(context, nullptr);
+  ASSERT_FALSE(options->resolve_requested);
+  ASSERT_EQ(options->target_node, PipelineOptions::kInvalidTargetNodeId);
+  Animate(animated);
+
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), context);
+  EXPECT_TRUE(options->resolve_requested);
+  EXPECT_EQ(options->target_node, animated->impl_id());
+  EXPECT_FALSE(tasm_mediator.dispatch_layout_updates_called_);
+  tasm->RunPixelPipeline();
+  platform_impl_->Flush();
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), nullptr);
+  EXPECT_TRUE(tasm_mediator.dispatch_layout_updates_called_);
+  ASSERT_NE(animated->css_keyframe_manager_, nullptr);
+  EXPECT_EQ(animated->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+}
+
+TEST_P(ElementAnimatePipelineTest, MergesAnimationAndPendingSubtreeTargets) {
+  tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(true);
+  auto page = manager->CreateFiberPage("page", 11);
+  auto parent = manager->CreateFiberView();
+  auto first = manager->CreateFiberView();
+  auto second = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  page->InsertNode(parent);
+  parent->InsertNode(first);
+  parent->InsertNode(second);
+  page->InsertNode(sibling);
+  page->FlushActionsAsRoot();
+  manager->painting_context()->OnFirstScreen();
+  platform_impl_->Flush();
+  first->SetRawInlineStyles("opacity: 0.35;");
+  auto options = std::make_shared<PipelineOptions>();
+  ASSERT_NE(tasm->CreateAndUpdateCurrentPipelineContext(options), nullptr);
+  lepus::Value args[] = {lepus::Value(first)};
+  RendererFunctions::FiberFlushElementTree(mts_context_, args, 1);
+
+  Animate(second);
+  EXPECT_EQ(options->target_node, parent->impl_id());
+  Animate(sibling);
+  EXPECT_EQ(options->target_node, page->impl_id());
+  EXPECT_FALSE(tasm_mediator.dispatch_layout_updates_called_);
+  tasm->RunPixelPipeline();
+  platform_impl_->Flush();
+  EXPECT_TRUE(HasCapturePlatformNodeTag(first->impl_id(), "view"));
+  EXPECT_TRUE(HasCapturePlatformNodeTag(second->impl_id(), "view"));
+  EXPECT_TRUE(HasCapturePlatformNodeTag(sibling->impl_id(), "view"));
+  EXPECT_FLOAT_EQ(first->computed_css_style()->GetOpacity(), 0.35);
+  ASSERT_NE(second->css_keyframe_manager_, nullptr);
+  ASSERT_NE(sibling->css_keyframe_manager_, nullptr);
+  EXPECT_EQ(second->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+  EXPECT_EQ(sibling->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+}
+
+TEST_P(ElementAnimatePipelineTest, StandaloneAnimationKeepsLegacyCommitPath) {
+  auto page = manager->CreateFiberPage("page", 11);
+  auto animated = manager->CreateFiberView();
+  page->InsertNode(animated);
+  page->FlushActionsAsRoot();
+  for (bool unified : {false, true}) {
+    SCOPED_TRACE(unified);
+    tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(unified);
+    tasm_mediator.dispatch_layout_updates_called_ = false;
+    int context_creation_count = 0;
+    tasm->pipeline_context_manager_->SetOnCreateHook(
+        [&context_creation_count]() { ++context_creation_count; });
+    Animate(animated);
+    tasm->pipeline_context_manager_->SetOnCreateHook({});
+    EXPECT_EQ(context_creation_count, 0);
+    EXPECT_EQ(tasm->GetCurrentPipelineContext(), nullptr);
+    EXPECT_TRUE(tasm_mediator.dispatch_layout_updates_called_);
+    ASSERT_NE(animated->css_keyframe_manager_, nullptr);
+    EXPECT_EQ(animated->css_keyframe_manager_->animations_map_.count("fade"),
+              1u);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(ElementAnimatePipeline, ElementAnimatePipelineTest,
+                         ::testing::ValuesIn(fiber_element_generation_params));
 
 TEST_P(FiberElementTest,
        InspectorElementObserverReceivesInlineStyleFlushHooks) {

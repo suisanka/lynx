@@ -252,6 +252,7 @@
   V(InvokeModuleMethod)                 \
   V(FiberGetComputedStyleByKey)         \
   V(LoadStyleSheet)                     \
+  V(AttachShadowRoot)                   \
   V(AdoptStyleSheet)                    \
   V(ReplaceStyleSheets)                 \
   V(RemoveStyleSheet)                   \
