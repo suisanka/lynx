@@ -43,6 +43,11 @@ on:
         required: false
         default: false
         type: boolean
+      build_devtool:
+        description: 'Also build ABI-matched DevTool iOS XCFrameworks (LynxDevtool + BaseDevtool, LynxServiceDevtool)'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -129,6 +134,18 @@ jobs:
           test -f LynxServiceAPI.podspec
           test -f platform/darwin/ios/JSAssets/release/lynx_core.js
           grep -q "volta_spark_ops.cc" Lynx.podspec
+          if [ "${{ inputs.build_devtool }}" = "true" ]; then
+            python3 devtool/base_devtool/resources/copy_resources.py
+            python3 devtool/lynx_devtool/resources/copy_resources.py
+            test -f BaseDevtool.podspec
+            test -f LynxDevtool.podspec
+            test -f LynxService.podspec
+            test -d devtool/base_devtool/darwin/ios/assets/logbox
+            test -f devtool/base_devtool/darwin/ios/assets/notification_cancel.png
+            test -f platform/darwin/ios/lynx_devtool/assets/lynx_core_dev.js
+            test -d platform/darwin/ios/lynx_devtool/assets/logbox
+            test -d platform/darwin/ios/lynx_devtool/assets/switchPage
+          fi
 
       - name: Compile slice ${{ matrix.slice_id }} & verify Volta C ABI
         working-directory: lynx
@@ -137,13 +154,18 @@ jobs:
           source tools/envsetup.sh
           set -u
           export LANG=en_US.UTF-8
+          DEVTOOL_FLAG=""
+          if [ "${{ inputs.build_devtool }}" = "true" ]; then
+            DEVTOOL_FLAG="--with-devtool"
+          fi
           python3 tools/ios_tools/build_volta_ios_pods.py build-slice \
             --lynx-root "$GITHUB_WORKSPACE/lynx" \
             --primjs-root "$GITHUB_WORKSPACE/primjs" \
             --work-dir "$GITHUB_WORKSPACE/ios-slice-work" \
             --sdk "${{ matrix.sdk }}" \
             --arch "${{ matrix.arch }}" \
-            --output-tar "$GITHUB_WORKSPACE/slice-${{ matrix.slice_id }}.tar.gz"
+            --output-tar "$GITHUB_WORKSPACE/slice-${{ matrix.slice_id }}.tar.gz" \
+            ${DEVTOOL_FLAG}
 
       - name: Upload slice artifact
         uses: actions/upload-artifact@v4
@@ -206,6 +228,10 @@ jobs:
         run: |
           set -euo pipefail
           export LANG=en_US.UTF-8
+          DEVTOOL_FLAG=""
+          if [ "${{ inputs.build_devtool }}" = "true" ]; then
+            DEVTOOL_FLAG="--with-devtool"
+          fi
           python3 tools/ios_tools/build_volta_ios_pods.py package \
             --lynx-root "$GITHUB_WORKSPACE/lynx" \
             --work-dir "$GITHUB_WORKSPACE/ios-pkg-work" \
@@ -216,7 +242,8 @@ jobs:
             --primjs-zip "$GITHUB_WORKSPACE/primjs-ios-pods.zip" \
             --version "$VERSION" \
             --release-tag "$RELEASE_TAG" \
-            --repository "$GITHUB_REPOSITORY"
+            --repository "$GITHUB_REPOSITORY" \
+            ${DEVTOOL_FLAG}
           ls -lh "$GITHUB_WORKSPACE/dist"
 
       - name: Upload workflow artifacts
@@ -303,6 +330,10 @@ jobs:
         run: |
           set -euo pipefail
           export LANG=en_US.UTF-8
+          DEVTOOL_FLAG=""
+          if [ "${{ inputs.build_devtool }}" = "true" ]; then
+            DEVTOOL_FLAG="--with-devtool"
+          fi
           python3 tools/ios_tools/build_volta_ios_pods.py strip-repackage \
             --lynx-root "$GITHUB_WORKSPACE/lynx" \
             --source-zip "$GITHUB_WORKSPACE/input/lynx-ios-pods-${RELEASE_TAG}.zip" \
@@ -311,7 +342,8 @@ jobs:
             --primjs-zip "$GITHUB_WORKSPACE/primjs-ios-pods.zip" \
             --version "$VERSION" \
             --release-tag "$RELEASE_TAG" \
-            --repository "$GITHUB_REPOSITORY"
+            --repository "$GITHUB_REPOSITORY" \
+            ${DEVTOOL_FLAG}
           ls -lh "$GITHUB_WORKSPACE/dist"
 
       - name: Upload stripped workflow artifacts

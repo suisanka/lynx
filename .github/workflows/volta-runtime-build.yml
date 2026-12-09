@@ -47,6 +47,11 @@ on:
         required: false
         default: false
         type: boolean
+      build_devtool:
+        description: 'Also build ABI-matched DevTool Android AARs (base-devtool, lynx-devtool, lynx-service-devtool)'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -193,7 +198,7 @@ jobs:
           echo "pgo_mode=${PGO_MODE}" >> "$GITHUB_OUTPUT"
           echo "pgo_profile_path=${PGO_PROFILE_PATH}" >> "$GITHUB_OUTPUT"
 
-      - name: Build Core Android Runtime AARs (Release, noasan, trace=none)
+      - name: Build Core Android Runtime & DevTool AARs (Release, noasan, trace=none)
         shell: bash
         env:
           SCCACHE_GHA_ENABLED: 'true'
@@ -215,22 +220,37 @@ jobs:
             "${PGO_ARGS[@]}"
             --no-daemon
           )
+          ASSEMBLE_TASKS=(
+            :LynxBase:assembleNoasanRelease
+            :LynxGfx:assembleNoasanRelease
+            :LynxTrace:assembleNoasanRelease
+            :ServiceAPI:assembleNoasanRelease
+            :LynxJSSDK:assembleNoasanRelease
+            :LynxAndroid:assembleNoasanRelease
+          )
+          PUBLISH_TASKS=(
+            :LynxBase:publishReleasePublicationToMavenRepository
+            :LynxGfx:publishReleasePublicationToMavenRepository
+            :LynxTrace:publishReleasePublicationToMavenRepository
+            :ServiceAPI:publishReleasePublicationToMavenRepository
+            :LynxJSSDK:publishReleasePublicationToMavenRepository
+            :LynxAndroid:publishReleasePublicationToMavenRepository
+          )
+          if [ "${{ inputs.build_devtool }}" = "true" ]; then
+            ASSEMBLE_TASKS+=(
+              :BaseDevtool:assembleNoasanRelease
+              :LynxDevtool:assembleNoasanRelease
+              :lynx_service_devtool:assembleRelease
+            )
+            PUBLISH_TASKS+=(
+              :BaseDevtool:publishReleasePublicationToMavenRepository
+              :LynxDevtool:publishReleasePublicationToMavenRepository
+              :lynx_service_devtool:publishReleasePublicationToMavenRepository
+            )
+          fi
           pushd platform/android
-          ./gradlew \
-            :LynxBase:assembleNoasanRelease \
-            :LynxGfx:assembleNoasanRelease \
-            :LynxTrace:assembleNoasanRelease \
-            :ServiceAPI:assembleNoasanRelease \
-            :LynxJSSDK:assembleNoasanRelease \
-            :LynxAndroid:assembleNoasanRelease \
-            "${COMMON_GRADLE_ARGS[@]}"
-          ./gradlew \
-            :LynxBase:publishReleasePublicationToMavenRepository \
-            :LynxGfx:publishReleasePublicationToMavenRepository \
-            :LynxTrace:publishReleasePublicationToMavenRepository \
-            :ServiceAPI:publishReleasePublicationToMavenRepository \
-            :LynxJSSDK:publishReleasePublicationToMavenRepository \
-            :LynxAndroid:publishReleasePublicationToMavenRepository \
+          ./gradlew "${ASSEMBLE_TASKS[@]}" "${COMMON_GRADLE_ARGS[@]}"
+          ./gradlew "${PUBLISH_TASKS[@]}" \
             -Pversion="${{ steps.meta.outputs.maven_version }}" \
             -PpublishOnlyBuilt=true \
             "${COMMON_GRADLE_ARGS[@]}"
@@ -254,6 +274,9 @@ jobs:
           fi
 
           MODULES=(lynx lynx-jssdk lynx-base lynx-gfx lynx-trace service-api)
+          if [ "${{ inputs.build_devtool }}" = "true" ]; then
+            MODULES+=(base-devtool lynx-devtool lynx-service-devtool)
+          fi
           for mod in "${MODULES[@]}"; do
             aar_path="$REPO_DIR/org/lynxsdk/lynx/${mod}/${MAVEN_VERSION}/${mod}-${MAVEN_VERSION}.aar"
             if [ ! -f "$aar_path" ]; then
@@ -276,6 +299,10 @@ jobs:
             unzip -l "$DIST_DIR/lynx-gfx-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxgfx.so"
             unzip -l "$DIST_DIR/lynx-trace-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxtrace.so"
             unzip -l "$DIST_DIR/service-api-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynx_service_api.so"
+            if [ "${{ inputs.build_devtool }}" = "true" ]; then
+              unzip -l "$DIST_DIR/base-devtool-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/libbasedevtool.so"
+              unzip -l "$DIST_DIR/lynx-devtool-${MAVEN_VERSION}.aar" | grep -q "jni/${abi}/liblynxdevtool.so"
+            fi
             unzip -qo "$DIST_DIR/lynx-${MAVEN_VERSION}.aar" "jni/${abi}/liblynx.so" "classes.jar" -d "$AUDIT_DIR/${abi}"
             SO_PATH="$AUDIT_DIR/${abi}/jni/${abi}/liblynx.so"
             JAR_PATH="$AUDIT_DIR/${abi}/classes.jar"
@@ -301,6 +328,11 @@ jobs:
           unzip -l "$DIST_DIR/lynx-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
           unzip -l "$DIST_DIR/lynx-jssdk-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
           unzip -l "$DIST_DIR/lynx-jssdk-${MAVEN_VERSION}.aar" | grep -q "assets/lynx_core.js"
+          if [ "${{ inputs.build_devtool }}" = "true" ]; then
+            unzip -l "$DIST_DIR/base-devtool-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
+            unzip -l "$DIST_DIR/lynx-devtool-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
+            unzip -l "$DIST_DIR/lynx-service-devtool-${MAVEN_VERSION}.aar" | grep -q "classes.jar"
+          fi
 
           # Package full local Maven repo (with POMs + AARs) for clean Gradle consumption
           (cd "$REPO_DIR" && zip -qr "$DIST_DIR/lynx-maven-repo-${RELEASE_TAG}.zip" .)
@@ -320,6 +352,7 @@ jobs:
               "ref": os.environ["GITHUB_REF"],
               "run_id": os.environ["GITHUB_RUN_ID"],
               "abi_list": "${{ inputs.abi_list }}",
+              "build_devtool": "${{ inputs.build_devtool }}" == "true",
               "pgo_mode": "${{ steps.pgo.outputs.pgo_mode }}",
               "pgo_profile_tag": "${{ inputs.pgo_profile_tag }}",
               "enable_lto": "${{ steps.meta.outputs.enable_lto }}",
@@ -359,7 +392,7 @@ jobs:
           - PGO Mode: \`${{ steps.pgo.outputs.pgo_mode }}\` (profile: \`${{ inputs.pgo_profile_tag || 'none' }}\`)
           - ThinLTO: \`${{ steps.meta.outputs.enable_lto }}\`
           - Maven Version: \`${MAVEN_VERSION}\`
-          - Modules: \`lynx\`, \`lynx-jssdk\`, \`lynx-base\`, \`lynx-gfx\`, \`lynx-trace\`, \`service-api\`
+          - Modules: \`lynx\`, \`lynx-jssdk\`, \`lynx-base\`, \`lynx-gfx\`, \`lynx-trace\`, \`service-api\` (plus \`base-devtool\`, \`lynx-devtool\`, \`lynx-service-devtool\` when build_devtool=${{ inputs.build_devtool }})
           - Workflow Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
           )
