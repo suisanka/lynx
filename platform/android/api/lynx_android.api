@@ -1271,6 +1271,7 @@ public interface com::lynx::tasm::NativeFacade::Callback {
   public void com.lynx.tasm.NativeFacade.Callback.onRuntimeReady();
   public void com.lynx.tasm.NativeFacade.Callback.onDataUpdated();
   public void com.lynx.tasm.NativeFacade.Callback.onPageChanged(boolean isFirstScreen);
+  public default void com.lynx.tasm.NativeFacade.Callback.requestUIMemoryRefresh(int instanceId);
   public void com.lynx.tasm.NativeFacade.Callback.onDynamicComponentPerfReady(HashMap< String, Object > perf);
   public void com.lynx.tasm.NativeFacade.Callback.onErrorOccurred(LynxError error);
   public String com.lynx.tasm.NativeFacade.Callback.translateResourceForTheme(String resId, String themedKey);
@@ -5631,6 +5632,7 @@ public enum com::lynx::tasm::LynxEnvKey {
   public com.lynx.tasm.LynxEnvKey.ENABLE_DISMISS_TEXT_SELECTION_MENU_ON_BACKGROUND ENABLE_DISMISS_TEXT_SELECTION_MENU_ON_BACKGROUND;
   public com.lynx.tasm.LynxEnvKey.ENABLE_FLATTEN_IMAGE_ATTACH_FIX ENABLE_FLATTEN_IMAGE_ATTACH_FIX;
   public com.lynx.tasm.LynxEnvKey.DISABLE_VIEW_BLUR_ON_ANDROID_10_HARMONY_OS DISABLE_VIEW_BLUR_ON_ANDROID_10_HARMONY_OS;
+  public com.lynx.tasm.LynxEnvKey.ENABLE_ASYNC_VSYNC_REFRESH_RATE ENABLE_ASYNC_VSYNC_REFRESH_RATE;
   public  final String com.lynx.tasm.LynxEnvKey.SP_KEY_ENABLE_DEBUG_MODE SP_KEY_ENABLE_DEBUG_MODE;
   public  final String com.lynx.tasm.LynxEnvKey.SP_KEY_ENABLE_LAUNCH_RECORD SP_KEY_ENABLE_LAUNCH_RECORD;
   public  final String com.lynx.tasm.LynxEnvKey.SP_KEY_FORCE_DISABLE_QUICKJS_CACHE SP_KEY_FORCE_DISABLE_QUICKJS_CACHE;
@@ -10730,6 +10732,7 @@ public class com::lynx::tasm::LynxTemplateRender::TASMCallback : com.lynx.tasm.N
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onSSRHydrateFinished();
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onRuntimeReady();
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onDataUpdated();
+  public void com.lynx.tasm.LynxTemplateRender.TASMCallback.requestUIMemoryRefresh(int instanceId);
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onPageChanged(boolean isFirstScreen);
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onDynamicComponentPerfReady(HashMap< String, Object > perf);
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onErrorOccurred(LynxError error);
@@ -10809,6 +10812,7 @@ public class com::lynx::tasm::TemplateData :  {
   public static TemplateData com.lynx.tasm.TemplateData.fromNativeDataPtr(long nativePtr);
   public void com.lynx.tasm.TemplateData.markConcurrent();
   public long com.lynx.tasm.TemplateData.getNativePtr();
+  public final TemplateData com.lynx.tasm.TemplateData.copyForLepusBuffer();
   public void com.lynx.tasm.TemplateData.removeKey(String key);
   public Map< Object, Object > com.lynx.tasm.TemplateData.toMap();
   public void com.lynx.tasm.TemplateData.updateWithTemplateData(TemplateData diff);

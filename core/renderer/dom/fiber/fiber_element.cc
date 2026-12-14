@@ -641,6 +641,7 @@ Element::Element(ElementManager *manager, const base::String &tag,
   TRACE_EVENT_INSTANT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_CONSTRUCTOR, "tag",
                       tag.c_str(), "id", id_);
   dirty_ = kDirtyCreated;
+  can_bind_initial_style_scope_ = manager != nullptr;
   css_id_ = css_id;
   InitLayoutBundle();
   SetAttributeHolder(fml::MakeRefCounted<AttributeHolder>(this));
@@ -1177,6 +1178,11 @@ const Element::InheritedProperty Element::GetParentInheritedProperty() {
 }
 
 CSSFragment *Element::GetRelatedCSSFragment() {
+  // The host itself belongs to the enclosing tree. Inside it, even an empty
+  // shadow fragment replaces the document and component rule sets.
+  if (auto *host = GetStyleScopeHost()) {
+    return host->ShadowStyleScope()->Fragment();
+  }
   if (css_id_ != kInvalidCssId) {
     if (style_sheet_ == nullptr || !style_sheet_->HasIntrinsicStyleSheets()) {
       if (!css_style_sheet_manager_ && GetParentComponentElement()) {
@@ -1198,6 +1204,10 @@ CSSFragment *Element::GetRelatedCSSFragment() {
     return style_sheet_.get();
   } else {
     auto *parent_component = GetParentComponentElement();
+    if (parent_component && parent_component->GetStyleScopeHost()) {
+      // A logical component owner can be outside the element's current tree.
+      parent_component = element_manager()->GetPageElement();
+    }
     CSSFragment *result = nullptr;
     if (parent_component) {
       result =
@@ -1766,7 +1776,7 @@ void Element::InsertNodeBeforeInternal(const fml::RefPtr<Element> &child,
   }
 
   // Invalidate ref_node for next-sibling combinator (A + B).
-  if (ref_node && HasAdjacentSiblingRulesInStyleSheets()) {
+  if (ref_node && HasAdjacentSiblingRulesForChildren()) {
     ref_node->MarkStyleDirty(false);
   }
 
@@ -1845,7 +1855,7 @@ void Element::MoveNodeToIndex(const fml::RefPtr<Element> &child,
         child->ZIndex() != 0, source_parent_id);
     old_parent->MarkDirty(kDirtyTree | kDirtyMove);
   }
-  old_parent->DetachNodeFromElementTree(child, source_index, true);
+  old_parent->DetachNodeFromElementTree(child, source_index, true, this);
   Element *ref_node = index < static_cast<int32_t>(scoped_children_.size())
                           ? scoped_children_[index].get()
                           : nullptr;
@@ -1857,7 +1867,7 @@ void Element::MoveNodeToIndex(const fml::RefPtr<Element> &child,
   if (IsCSSInheritanceEnabled()) {
     child->MarkDirty(kDirtyPropagateInherited);
   }
-  if (ref_node && HasAdjacentSiblingRulesInStyleSheets()) {
+  if (ref_node && HasAdjacentSiblingRulesForChildren()) {
     ref_node->MarkStyleDirty(false);
   }
   MarkDirty(kDirtyTree | kDirtyMove);
@@ -1889,7 +1899,8 @@ void Element::RemoveNodeInternal(const fml::RefPtr<Element> &child,
 
 void Element::DetachNodeFromElementTree(const fml::RefPtr<Element> &child,
                                         int32_t index,
-                                        bool update_logical_children) {
+                                        bool update_logical_children,
+                                        Element *move_destination) {
   // Capture next sibling before removal for next-sibling combinator (A + B).
   Element *next_sibling_of_removed = child->next_sibling();
 
@@ -1902,10 +1913,10 @@ void Element::DetachNodeFromElementTree(const fml::RefPtr<Element> &child,
   if (update_logical_children) {
     RemoveLogicalChild(child);
   }
-  removed->set_parent(nullptr);
+  removed->set_parent(move_destination);
 
   // Invalidate next sibling for next-sibling combinator (A + B).
-  if (next_sibling_of_removed && HasAdjacentSiblingRulesInStyleSheets()) {
+  if (next_sibling_of_removed && HasAdjacentSiblingRulesForChildren()) {
     next_sibling_of_removed->MarkStyleDirty(false);
   }
 
@@ -2173,9 +2184,6 @@ void Element::ResolveSimpleStyles() {
         style_objects_ ? style_objects_.get() : nullptr, this);
   }
   if (simple_style_direction_) CommitSimpleStyleDirection();
-  if (has_keyframe_props_changed_) {
-    HandleDelayTask([this]() { HandleKeyframePropsChange(); });
-  }
   dirty_ &= ~(kDirtyStyleObjects | kDirtyDynamicStyleObjects);
 }
 
@@ -2821,9 +2829,20 @@ ParallelFlushReturn Element::PrepareForCreateOrUpdate() {
     MarkDirtyLite(kDirtyPropagateInherited);
   }
 
+  const bool keyframe_events_changed =
+      (dirty_ & kDirtyEvent) && css_keyframe_manager_ &&
+      css_keyframe_manager_->InvalidatePlatformKeyframesForIterationEvents();
+  has_keyframe_props_changed_ |= keyframe_events_changed;
   if (element_manager()->EnableSimpleStyle()) {
     ResolveSimpleStyles();
+    if (has_keyframe_props_changed_) {
+      HandleDelayTask([this]() { HandleKeyframePropsChange(); });
+    }
   } else {
+    if (keyframe_events_changed &&
+        element_manager()->EnableNewStylingPipeline()) {
+      MarkDirtyLite(kDirtyStyle);
+    }
     ResolveCSSStyles(parsed_styles, reset_style_ids, need_update,
                      force_use_current_parsed_style_map);
   }
@@ -4012,6 +4031,9 @@ Element *Element::FindEnclosingNoneWrapper(Element *parent, Element *node) {
 }
 
 void Element::AddChildAt(fml::RefPtr<Element> child, int index) {
+  // Insertion can start asynchronous style resolution. Publish the CSS scope
+  // along with the parent before notifying the subtree.
+  child->set_parent(this);
   if (index == -1) {
     scoped_children_.push_back(child);
   } else {
@@ -4019,7 +4041,6 @@ void Element::AddChildAt(fml::RefPtr<Element> child, int index) {
   }
   OnNodeAdded(child.get());
   TreeResolver::NotifyNodeInserted(this, child.get());
-  child->set_parent(this);
 }
 
 // If new animator is enabled and this element has been created before, we
@@ -5170,7 +5191,11 @@ void Element::DoFullCSSResolving() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_DO_FULL_STYLE_RESOLVE);
 
   CSSVariableMap changed_css_vars;
+  if (needs_style_sheet_variable_diff_) {
+    ResetStyleSheet();
+  }
   ResolveStyle(parsed_styles_map_, &changed_css_vars);
+  needs_style_sheet_variable_diff_ = false;
   HandlePseudoElement();
 
   if (!(dirty_ & kDirtyCreated) && !changed_css_vars.empty()) {
@@ -5262,6 +5287,7 @@ bool Element::RefreshStyle(StyleMap &parsed_styles,
 void Element::OnClassChanged(const ClassList &old_classes,
                              const ClassList &new_classes) {
   if (element_manager() && element_manager()->GetEnableStandardCSSSelector()) {
+    can_bind_initial_style_scope_ = false;
     if (element_manager()->CSSFragmentParsingOnTASMWorkerMTSRender()) {
       element_manager()->GetTasmWorkerTaskRunner()->PostTask(
           [this, old_classes_ = old_classes, new_classes_ = new_classes]() {
@@ -5355,7 +5381,7 @@ bool Element::InvalidatePseudoStatus(
   }
 
   bool cascade_pseudo_enabled = element_manager_->GetEnableCascadePseudo();
-  MarkStyleDirty(cascade_pseudo_enabled);
+  MarkSelectorStyleDirty(cascade_pseudo_enabled);
   if (IsCSSInheritanceEnabled()) {
     MarkDirtyLite(kDirtyPropagateInherited);
   }
@@ -5560,9 +5586,9 @@ bool Element::InvalidateChildren(css::InvalidationSet *invalidation_set,
                                  bool match_dirty_children) {
   bool invalidated = false;
   if (invalidation_set->WholeSubtreeInvalid() || !invalidation_set->IsEmpty()) {
-    VisitChildren(
+    VisitStyleInvalidationChildren(
         [invalidation_set, match_dirty_children, &invalidated](Element *child) {
-          if (child->is_raw_text()) {
+          if (child->is_raw_text() || !child->data_model()) {
             return;
           }
           const bool style_dirty = child->StyleDirty();
@@ -5579,14 +5605,21 @@ bool Element::InvalidateChildren(css::InvalidationSet *invalidation_set,
   return invalidated;
 }
 
-void Element::VisitChildren(
+void Element::VisitStyleInvalidationChildren(
     const base::MoveOnlyClosure<void, Element *> &visitor) {
+  if (HasShadowRoot()) {
+    return;
+  }
+  if (GetStyleScopeHost()) {
+    // Shadow rules share one scope across component wrappers.
+    ForEachStyleScopeDescendant(visitor);
+    return;
+  }
   for (auto &child : scoped_children_) {
     auto *child_element = child.get();
-    // In fiber mode, we skip the children in component
     if (!child_element->is_component()) {
       visitor(child_element);
-      child_element->VisitChildren(visitor);
+      child_element->VisitStyleInvalidationChildren(visitor);
     }
   }
 }
@@ -5599,11 +5632,12 @@ void Element::UpdateDynamicElementStyleForNewPipeline(
       DynamicCSSStylesManager::kUpdateRem | DynamicCSSStylesManager::kUpdateEm |
       DynamicCSSStylesManager::kUpdateColorScheme;
   bool media_query_env_changed = false;
-  if (is_component() &&
+  if ((is_component() || GetStyleScopeHost()) &&
       ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize))) {
-    auto *fragment = GetRelatedCSSFragment();
-    if (StyleResolver::FragmentsHasMediaQueries(fragment)) {
-      media_query_env_changed = true;
+    media_query_env_changed =
+        StyleResolver::FragmentsHasMediaQueries(GetRelatedCSSFragment());
+    // Shadow elements each check their own sheet during the traversal.
+    if (media_query_env_changed && !GetStyleScopeHost()) {
       inner_force_update = true;
     }
   }
@@ -5706,11 +5740,11 @@ void Element::UpdateDynamicElementStyleRecursively(uint32_t style,
       DynamicCSSStylesManager::kUpdateScreenMetrics |
       DynamicCSSStylesManager::kUpdateRem | DynamicCSSStylesManager::kUpdateEm |
       DynamicCSSStylesManager::kUpdateColorScheme;
-  if (is_component() &&
+  if ((is_component() || GetStyleScopeHost()) &&
       ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize))) {
     auto *fragment = GetRelatedCSSFragment();
     if (StyleResolver::FragmentsHasMediaQueries(fragment)) {
-      MarkStyleDirty(true);
+      MarkSelectorStyleDirty(!GetStyleScopeHost());
     }
   }
 
@@ -6234,12 +6268,11 @@ void Element::UpdateTraceDebugInfo(TraceEvent *event) {
 }
 #endif
 
-// Returns true if any active stylesheet (the element's own CSS fragment or any
-// adopted stylesheet from the element manager) contains a next-sibling
-// combinator rule (A + B). Used to guard sibling invalidation on insertion /
-// removal so we don't dirty siblings when no such rules exist.
-bool Element::HasAdjacentSiblingRulesInStyleSheets() {
-  auto *css_fragment = GetRelatedCSSFragment();
+bool Element::HasAdjacentSiblingRulesForChildren() {
+  // When the first level inside a shadow tree changes, it is the shadow
+  // sheets (not the host's own rules) that can match its siblings.
+  auto *css_fragment =
+      HasShadowRoot() ? shadow_root_->Fragment() : GetRelatedCSSFragment();
   return css_fragment && css_fragment->enable_css_selector() &&
          css_fragment->HasAdjacentSiblingRules();
 }

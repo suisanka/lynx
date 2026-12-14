@@ -400,13 +400,16 @@ were due. Direct destruction without that time uses the destruction timestamp;
 the fallback may include additional due points and omit the mean when those
 points were not observed.
 
-The saved identity includes the page key and engine types. The first
-`OnFirstLoadComplete` queries
-`GetGenericInfoOrExtraParam(instance_id, "page_id")` once on the report thread.
-A nonempty value other than `unknown` takes precedence; otherwise use
-[NormalizeMemoryPageUrl](../../memory_page_key.cc), which preserves the input URL
-in this implementation. Later observations and the end summary do not query
-platform storage again. Same-key instances are still measured separately.
+The saved engine types stay fixed at the anchor. The page key initially uses
+the [URL fallback](../../memory_page_key.cc) if the host `page_id` is empty or
+`unknown`. The first-load observation, subsequent page observations and global
+samples share at most three host lookups per instance, at least 3 seconds
+apart. An earlier observation reuses the cached key without using an attempt.
+Exit may use a remaining attempt after the same interval. The first valid
+ID updates the live key and any unpublished end summary; the last `page_key`
+written to the event supplies the value in the reported dictionary.
+Earlier observations are never reissued. Summary publication needs no lookup
+after instance cleanup, and same-key instances are still measured separately.
 
 ### 6.2 Publication outcomes
 
@@ -589,6 +592,20 @@ use this flag rather than inferring UI ownership from category names. Other
 records still contribute to page totals without contributing to UI totals.
 The graphics subtotal is already included in UI and page totals. It is emitted
 only on scheduled rows; early summaries do not gain graphics statistics.
+
+On Android and iOS, the first screen and later page updates request a full UI
+snapshot when UI memory collection is enabled. Those requests share a two-second
+delay. Once a complete snapshot contains a graphics category with at least one
+UI instance (even at zero bytes), the C++ monitor requests another full UI
+snapshot after five seconds without an update. While Memory Trace is recording,
+the delay is one second. Starting Memory Trace shortens a pending five-second
+wait; if the UI is already collecting, the monitor waits for its reply.
+After recording stops, the next complete snapshot uses five seconds again.
+The platform collects on the UI thread and uses the usual shared-owner
+deduplication. Ordinary pages have no refresh timer; a snapshot with
+no graphics instances or page teardown cancels it. Scheduled page observations
+still read the latest cache without waiting for the UI thread. A component
+whose getter returns an estimate contributes that estimate, not a GPU heap query.
 
 Summary properties:
 

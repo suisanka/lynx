@@ -3,12 +3,16 @@
 # LICENSE file in the root directory of this source tree.
 
 import("//build/apple/templates/darwin_general_bundle.gni")
+import("../../../clay/common/config.gni")
 import("../../../core/Lynx.gni")
 
 shared_library("lynx_shared_library") {
   output_name = "Lynx"
 
   deps = [ ":lynx_common_deps" ]
+  if (enable_clay) {
+    deps += [ "../../../lynx_clay:lynx_clay" ]
+  }
   if (jsengine_type == "v8") {
     deps += [ "../../../third_party/NativeScript:NativeScript" ]
   }
@@ -77,12 +81,22 @@ bundle_data("lynx_core_dev_js") {
   public_deps = [ ":lynx_core" ]
 }
 
+if (use_primjs_jsc_wasm) {
+  bundle_data("wasm3_notice") {
+    sources = [ "../../../third_party/quickjs/src/third_party/wasm3/LICENSE" ]
+    outputs = [ "{{bundle_resources_dir}}/licenses/wasm3/LICENSE" ]
+  }
+}
+
 darwin_general_bundle("lynx_resources_bundle") {
   bundle_identifier = "com.lynx.LynxResources"
   info_plist = "Resource/Info.plist"
   deployment_target = mac_deployment_target
   output_name = "resource_bundles/LynxResources"
   public_deps = [ ":lynx_core_js" ]
+  if (use_primjs_jsc_wasm) {
+    public_deps += [ ":wasm3_notice" ]
+  }
 }
 
 darwin_general_bundle("lynx_debug_resources_bundle") {

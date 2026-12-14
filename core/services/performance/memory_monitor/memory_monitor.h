@@ -31,6 +31,7 @@ inline constexpr char kRuntimeGroupId[] = "groupId";
 // Synchronous reporter-thread notification. Adapters copy the dictionary before
 // posting to the platform main thread; the pointer is valid only during Notify.
 inline constexpr char kHighMemoryEventNotification[] = "lynx_high_memory_event";
+inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 
 // Caches page memory by source and emits scheduled observations plus one
 // early summary. GlobalMemoryMonitor owns process snapshots and residency.
@@ -118,7 +119,7 @@ inline constexpr char kHighMemoryEventNotification[] = "lynx_high_memory_event";
 //    Q9.2: report_kind=slot_overflow age and load count, with no entity weight.
 //    Q9.3: group by vm_page_key/runtime; A=MIN(vm_name_bucket),
 //    B=MAX(vm_name_bucket), C=B-A. For C>0, filter by exact page key and
-//    inspect raw vm_name groups.
+//    inspect reported vm_name groups (#number# for ASCII digit-only names).
 //    Q9.4: filter by exact vm_name/runtime from Q7.1; group by vm_page_key.
 //    Q9.5: filter by exact vm_page_key; group by vm_name and vm_runtime_type.
 //    Rank both by SUM(vm_total_page_count_weighted). One sampled historical
@@ -221,7 +222,9 @@ class MemoryMonitor {
   // the record, effectively updating the memory usage information.
   // UI records between kUIMemorySnapshotBegin and kUIMemorySnapshotEnd replace
   // the previous UI snapshot only when the end sentinel arrives.
-  void UpdateMemoryUsage(MemoryRecord&& record, bool force_report = false);
+  // Push-only collectors disable refresh requests on the end sentinel.
+  void UpdateMemoryUsage(MemoryRecord&& record, bool force_report = false,
+                         bool allow_ui_refresh = true);
 
   // Refresh at 16ms while tracing, otherwise at 60s, and emit trace counters
   // when tracing is active.
@@ -239,9 +242,12 @@ class MemoryMonitor {
   // Later completions and reload do not restart it.
   // Pages without this anchor still participate in global residency.
   void OnFirstLoadComplete();
-  // Timing metadata only: bounds the due scheduled points, never triggers a
-  // measurement. Shell supplies this without waiting for runtime teardown.
-  void SetExitTime(int64_t at_ms) { exit_at_ms_ = at_ms; }
+  void UpdateSummaryPageKey(const std::string& page_key);
+  // Bound the due scheduled points and stop platform refreshes at logical exit.
+  void SetExitTime(int64_t at_ms) {
+    exit_at_ms_ = at_ms;
+    graphics_refresh_timer_.reset();
+  }
   static void AddCommonProps(report::MoveOnlyEvent& event);
 
   // Checks if memory monitoring is enabled.
@@ -289,6 +295,7 @@ class MemoryMonitor {
                                           uint64_t bytes,
                                           const char* vm_type = nullptr);
   PageMemoryUsage RefreshMemoryUsage();
+  void ScheduleGraphicsRefresh(fml::TimeDelta delay);
   void ScheduleNext();
   void ReportScheduled(size_t index, int64_t now_ms);
   // Publish a pending summary from saved observations at destruction or when
@@ -296,7 +303,8 @@ class MemoryMonitor {
   // A summary already attached to a scheduled event consumes this budget,
   // even if invalid. No exit-time memory read or second summary is needed.
   void ReportPendingSummary(int64_t end_at_ms);
-  report::MoveOnlyEvent BuildIdentityEvent(const InstanceState& state);
+  report::MoveOnlyEvent BuildIdentityEvent(const InstanceState& state,
+                                           bool bts_shared);
   report::MoveOnlyEvent BuildPageEvent(const PageMemoryUsage& usage,
                                        const InstanceState& state,
                                        size_t scheduled_index);
@@ -318,6 +326,7 @@ class MemoryMonitor {
   // Latest ownership-correct cache for normal updates. Never read to generate
   // an end-of-page summary; only scheduled observations enter that summary.
   PageMemoryUsage last_usage_;
+  std::unique_ptr<fml::OneshotTimer> graphics_refresh_timer_;
   std::unique_ptr<fml::OneshotTimer> sample_timer_;
   // First completed loadBundle receipt on report thread, not paintEnd.
   int64_t anchor_at_ms_{-1};
@@ -327,9 +336,8 @@ class MemoryMonitor {
   // Invalid/partial summaries also consume the budget. Retrying only failed
   // summaries would change each instance's inclusion probability.
   bool summary_published_{false};
-  // Identity and schema metadata frozen at the anchor. Destruction can emit
-  // this even after InstanceState/VM removal, without querying either or
-  // rebuilding metadata from teardown-mutated records.
+  // Engine and schema metadata are frozen at the anchor. The pending event
+  // itself receives any later page_key correction before publication.
   report::MoveOnlyEvent summary_identity_;
   // Independent bounded state for kEarlyMemorySampleCount points, no exit
   // point.
