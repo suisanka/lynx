@@ -179,7 +179,7 @@ deps = {
     },
     "third_party/quickjs/src": {
         "type": "git",
-        "url": "https://github.com/lynx-family/primjs.git",
+        "url": "https://github.com/suisanka/primjs.git",
         "commit": revision.PRIMJS,
         "ignore_in_git": True,
     },
