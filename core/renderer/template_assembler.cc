@@ -904,9 +904,21 @@ void TemplateAssembler::LoadTemplate(
     const std::string& url, std::vector<uint8_t> source,
     const std::shared_ptr<TemplateData>& template_data,
     std::shared_ptr<PipelineOptions>& pipeline_options) {
-  RECORD(LoadTemplate, GetLogContext(), url, source, template_data, record_id_);
+  LoadTemplate(url,
+               std::make_shared<const std::vector<uint8_t>>(std::move(source)),
+               template_data, pipeline_options);
+}
+
+void TemplateAssembler::LoadTemplate(
+    const std::string& url, std::shared_ptr<const std::vector<uint8_t>> source,
+    const std::shared_ptr<TemplateData>& template_data,
+    std::shared_ptr<PipelineOptions>& pipeline_options) {
+  static const std::vector<uint8_t> kEmptySource;
+  const auto& source_bytes = source != nullptr ? *source : kEmptySource;
+  RECORD(LoadTemplate, GetLogContext(), url, source_bytes, template_data,
+         record_id_);
   SyncRecordIdToElementManager();
-  source_size_ = source.size();
+  source_size_ = source_bytes.size();
   url_ = url;
   pre_painting_ = pipeline_options->enable_pre_painting;
   if (pre_painting_) {
@@ -2488,6 +2500,14 @@ void TemplateAssembler::UpdateDataByJS(
 
 bool TemplateAssembler::FromBinary(const std::shared_ptr<TemplateEntry>& entry,
                                    std::vector<uint8_t> source, bool is_card) {
+  return FromBinary(
+      entry, std::make_shared<const std::vector<uint8_t>>(std::move(source)),
+      is_card);
+}
+
+bool TemplateAssembler::FromBinary(
+    const std::shared_ptr<TemplateEntry>& entry,
+    std::shared_ptr<const std::vector<uint8_t>> source, bool is_card) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FROM_BINARY);
 
   auto ReportDecodeError = [this](bool is_card,
@@ -2505,7 +2525,7 @@ bool TemplateAssembler::FromBinary(const std::shared_ptr<TemplateEntry>& entry,
     }
   };
 
-  if (source.empty()) {
+  if (source == nullptr || source->empty()) {
     constexpr char kEmptyTemplate[] =
         "the template file size is 0. Maybe the device is not connected to the "
         "network. ";
@@ -3878,9 +3898,12 @@ void TemplateAssembler::RunPixelPipeline() {
     // layout_requested flag here.
     current_pipeline_context->ResetLayoutRequested();
 
-    // Execute Layout Job.
-    // Maybe Happened On Layout Thread. Trigger layout by engine here;
-    RequestLayout(pipeline_option);
+    {
+      // Deferred layout can run after the caller's timing scope has ended.
+      TimingCollector::Scope<Delegate> timing_scope(&delegate_,
+                                                    pipeline_option);
+      RequestLayout(pipeline_option);
+    }
 
     // In sync layout, requestLayout will eventually trigger onLayoutAfter
     // to reset current_pipeline_context to nullptr.
@@ -4004,10 +4027,9 @@ void TemplateAssembler::OnLayoutAfter(PipelineLayoutData& layout_data) {
 
   ExecuteOnLayoutReadyHooks();
 
-  if (IsEmbeddedModeOn() || GetPageOptions().IsLayoutInElementModeOn()) {
-    if (layout_data.layout_triggered) {
-      delegate_.OnPageUpdated(layout_data.is_first_layout);
-    }
+  // Element layout reports page updates directly from this completion path.
+  if (layout_data.layout_triggered && page_options_.IsLayoutInElementModeOn()) {
+    delegate_.OnPageUpdated(layout_data.is_first_layout);
   }
 
   if (!layout_data.pipeline_version) {

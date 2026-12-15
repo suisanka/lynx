@@ -33,10 +33,6 @@
 
 namespace lynx {
 
-namespace lynxml {
-struct LynxMLSources;
-}
-
 namespace style {
 class StyleObject;
 }
@@ -95,6 +91,9 @@ class LynxTemplateBundle final {
   std::string FromBinary(std::vector<uint8_t> binary, bool is_card,
                          const std::string& template_url);
 
+  std::string FromBinary(std::shared_ptr<const std::vector<uint8_t>> binary,
+                         bool is_card, const std::string& template_url);
+
   // Decodes using LynxBinaryReader. Suitable for non-rendering paths where
   // all content must be decoded immediately (no lazy/async delegation).
   // If is_card is set, the decoder will verify the bundle's app type matches
@@ -118,6 +117,8 @@ class LynxTemplateBundle final {
   // interleave, but each type may occur at most once. At least one non-empty
   // main script is required to build a TemplateBundle. Returns an empty string
   // on success, or an error message on failure.
+  // Call this method only once on a fresh bundle. On failure, discard the
+  // partially built bundle and use a new instance for any retry.
   std::string FromLynxML(const std::string& source,
                          const std::string& template_url);
 
@@ -292,8 +293,7 @@ class LynxTemplateBundle final {
 
   void EnsureParseTaskScheduler();
 
-  std::string BuildFromLynxMLSources(const lynxml::LynxMLSources& sources);
-  std::string DecodeLynxMLPageConfig(const std::optional<std::string>& config);
+  friend class LynxMLBundleObserver;
 
   // header info.
   uint32_t total_size_{0};

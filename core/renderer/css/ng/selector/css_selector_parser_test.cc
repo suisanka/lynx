@@ -73,6 +73,16 @@ TEST(CSSSelectorParserTest, SimpleSelector) {
   }
 }
 
+TEST(CSSSelectorParserTest, UniversalSelectorHasZeroSpecificityInsideNot) {
+  CSSParserContext context;
+  CSSTokenizer tokenizer(":not(*)");
+  const auto tokens = tokenizer.TokenizeToEOF();
+  auto selectors = CSSSelectorParser::ParseSelector(tokens, &context);
+  auto list = CSSSelectorParser::AdoptSelectorVector(selectors);
+  ASSERT_TRUE(list.IsValid());
+  EXPECT_EQ(list.First()->Specificity(), 0u);
+}
+
 TEST(CSSSelectorParserTest, ValidANPlusB) {
   ANPlusBTestCase test_cases[] = {
       {"odd", 2, 1},
@@ -164,6 +174,41 @@ TEST(CSSSelectorParserTest, InvalidANPlusB) {
     CSSParserTokenRange range(tokens);
     bool passed = CSSSelectorParser::ConsumeANPlusB(range, ab);
     EXPECT_FALSE(passed);
+  }
+}
+
+TEST(CSSSelectorParserTest, HostSelectorSpecificity) {
+  const struct {
+    const char* selector;
+    unsigned specificity;
+  } cases[] = {{":host", 0x000100},
+               {":host(*)", 0x000100},
+               {":host(:not(*))", 0x000100},
+               {":host(*) > *", 0x000100},
+               {":host(.active)", 0x000200},
+               {":host(view#main.active) > .child", 0x010301}};
+  CSSParserContext context;
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.selector);
+    CSSTokenizer tokenizer(test.selector);
+    const auto tokens = tokenizer.TokenizeToEOF();
+    auto selectors = CSSSelectorParser::ParseSelector(tokens, &context);
+    auto list = CSSSelectorParser::AdoptSelectorVector(selectors);
+    ASSERT_TRUE(list.IsValid());
+    EXPECT_EQ(list.First()->Specificity(), test.specificity);
+    EXPECT_EQ(list.SelectorsText(), test.selector);
+  }
+}
+
+TEST(CSSSelectorParserTest, HostRequiresOneCompoundSelectorArgument) {
+  CSSParserContext context;
+  for (const char* selector :
+       {":host()", ":host(.a, .b)", ":host(.a .b)", ":host(.a > .b)",
+        ":host(> .a)", ":host(::selection)"}) {
+    SCOPED_TRACE(selector);
+    CSSTokenizer tokenizer(selector);
+    const auto tokens = tokenizer.TokenizeToEOF();
+    EXPECT_TRUE(CSSSelectorParser::ParseSelector(tokens, &context).empty());
   }
 }
 

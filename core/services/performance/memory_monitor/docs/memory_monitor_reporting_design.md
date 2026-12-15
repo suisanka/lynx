@@ -42,9 +42,9 @@ The monitor supports these questions:
 | --- | --- | --- |
 | `lynxsdk_memory_process` | Positive PSS and no synchronous VM query failure | Process accounting and Q8 PSS milestones |
 | `lynxsdk_memory_page` | Timer snapshot with an active-page sample | Q3.2 and Q4 |
-| `lynxsdk_memory_page_residency` | One or more due 10-minute observations | Q3.1 |
+| `lynxsdk_memory_page_residency` | One or more due 10-minute observations | Q3.1 and Q3.3 |
 | `lynxsdk_memory_page_residual` | Timer snapshot with a positive residual PPS sample | Q6 |
-| `lynxsdk_memory_persistence` | Valid VM endpoint area or pending residual integral; residual flush on VM destruction | Q7.1 VM heap byte-time and Q7.2 exited-page residual byte-time |
+| `lynxsdk_memory_persistence` | Valid VM or active-slot endpoint area, or pending residual integral; residual flush on VM destruction | Q7.1 VM heap, Q7.2 global residual, Q7.3 active slot and Q7.4 residual by owning VM name |
 | `lynxsdk_memory_vm_stat` | Timer snapshot with an all-engine VM sample | Q5.1, Q5.2, Q9.1, Q9.3–Q9.5, and Q12 |
 | `lynxsdk_memory_vm_quickjs` | `report_kind=sample` for usable timer data; `report_kind=slot_overflow` for a first overflow | Q5.3, Q9.2, and Q10 |
 | `lynxsdk_memory_mts_pool` | Timer snapshot with a bundle-local pool sample | Q11 |
@@ -53,15 +53,16 @@ Event names intentionally have no `_v2` suffix. There is no separate collection
 quality event: source-specific field/event presence is the validity contract.
 
 `lynxsdk_memory_page_residency` evaluates instances once at creation + 10
-minutes and combines due instances by `page_key`. It emits actual
+minutes and combines due instances by `(page_key, vm_name)`. It emits actual
 `evaluated_page_count`/`alive_page_count` values. Instances whose processes
 cannot complete their observation window contribute neither count.
 
 The existing 8-second process poll checks the earliest residency deadline before
 scanning. Pending `unique_ptr` observations move to a replacement vector, leaving
 object addresses stable; expired entries are released. Observations contain
-only identity/timing metadata and a saved exit key, with no owning page/VM
-references. See [Q3](./memory_monitor_query_guide.md#q3-which-pages-remain-resident-after-creation).
+only identity/timing metadata, the VM name saved on binding and a saved exit
+key, with no owning page/VM references.
+See [Q3](./memory_monitor_query_guide.md#q3-which-pages-remain-resident-after-creation).
 
 The all-engine VM draw serves heap and reuse analysis. A separate QuickJS-only
 draw serves residual and reserved-slot analysis, with a denominator based on
@@ -216,9 +217,11 @@ Missed periodic deadlines are skipped, not replayed after suspension. Monitoring
 that starts after process launch cannot reconstruct earlier samples. Crashes or
 forced termination may prevent a final event.
 
-Connecting DevTool, or starting a Perfetto trace with memory tracing enabled,
-forces collection for the current process and writes a marker in the application's
-data directory. This directory comes from LynxBase and does not require Trace:
+`GlobalMemoryMonitor` subscribes to DevTool connections and memory-trace starts
+when constructed. Receiving either notification forces collection for the
+current process and writes a marker in the application's data directory.
+Notifications sent before registration are not replayed.
+This directory comes from LynxBase and does not require Trace:
 Android and Harmony use `filesDir`, and iOS uses Documents. Desktop platforms
 create a `lynx` subdirectory in the current user's application data directory:
 Application Support on macOS, Local AppData on Windows, and `XDG_DATA_HOME`
@@ -406,6 +409,11 @@ For survival, filter residency rows and group by `page_key`. Every instance is
 evaluated once after a complete creation-based window. An early exit waits
 until the original deadline; short processes must not contribute failures
 before comparable windows are observed.
+
+Q3.3 applies an exact `vm_name` filter to these same counts, without a new
+draw or an engine restriction. The normalized name is copied to the pending
+observation at binding; the VM need not exist at the deadline. Missing names
+remain a separate cohort and are included in unfiltered Q3.1.
 
 The resident-memory query uses `lynxsdk_memory_page` with:
 
@@ -705,8 +713,9 @@ represented by Unknown bytes.
 With Perfetto tracing enabled, `TraceConfig::enable_memory_trace` includes
 automatic QuickJS page-slot snapshots and forced GC by default. Automatic
 snapshots require an enabled `MemoryMonitor`, slot tracking, and engine slot
-snapshot support. DevTool connection force-enables `MemoryMonitor`; starting
-Trace does not enable monitoring or slot tracking by itself. The VM lazily
+snapshot support. Connecting DevTool or starting a memory trace force-enables
+`MemoryMonitor`. An ordinary trace does not. VMs created without slot tracking
+cannot gain it retroactively. The VM lazily
 creates a dedicated snapshot context on its owner thread, reuses it across
 capture batches, and releases it before freeing the runtime. Its allocations
 are charged to the Common slot. Capture does not require a surviving page
@@ -974,6 +983,26 @@ query windows can therefore receive segments beginning before that window.
 An open segment at abrupt process termination and lost telemetry cannot be
 recovered. Include all persistence rows, including VM-destruction rows.
 Byte-snapshot contribution, byte-time, and VM age are different metrics.
+
+### 9.3 Active slot endpoints and exited slot attribution (Q7.3/Q7.4)
+
+Q7.3 reuses the uniform active instance draw at every global snapshot. A
+registered shared QuickJS VM must have a valid page slot and a slot observation
+captured strictly after the slot was allocated and at or before the endpoint.
+The page keeps its VM and slot for its lifetime. The JS thread timestamps the
+allocation; heap-only queries cannot refresh the slot observation timestamp.
+The event uses the page key before sampled-key retries.
+
+For N live instances the selected slot contributes `bytes × N × duration_ms`,
+where duration runs from the latest of previous snapshot, endpoint minus
+5 minutes, page creation and slot allocation. The first snapshot, an empty
+interval or an ineligible draw omits all three active fields. A valid zero
+remains zero. No extra draw, engine query or exit sample is needed.
+
+Q7.4 adds the selected residual page's own VM name to the existing Q7.2
+result, including destruction flushes. No extra integration, sampling or
+draining occurs. The VM heap, active slot and residual slot on one row can
+belong to three different physical VMs; each has its own reported name.
 
 ## 10. Bundle-local MTS pool sampling
 

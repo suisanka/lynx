@@ -207,46 +207,69 @@ bool ListChildrenHelper::InStickyItemHolderSet(
 void ListChildrenHelper::UpdateOnScreenChildren(
     ListOrientationHelper* orientation_helper, float content_offset,
     bool monotonic) {
+  if (!monotonic) {
+    // Regular non-monotonic layouts continue to check all children.
+    UpdateOnScreenChildren(orientation_helper, content_offset, children_);
+    return;
+  }
   if (!orientation_helper) {
     return;
   }
   on_screen_children_.clear();
-  if (monotonic) {
-    const auto& vec = GetChildrenVector();
-    if (!vec.empty()) {
-      const float list_start = content_offset;
-      const float list_end = list_start + orientation_helper->GetMeasurement();
-      constexpr float kEps = 1e-3f;
-      auto it = std::lower_bound(
-          vec.begin(), vec.end(), list_start - kEps,
-          [orientation_helper](const ItemHolder* holder, float threshold) {
-            return holder &&
-                   orientation_helper->GetDecoratedEnd(holder) < threshold;
-          });
-      for (; it != vec.end(); ++it) {
-        ItemHolder* item_holder = *it;
-        if (!item_holder) {
-          continue;
-        }
-        if (item_holder->VisibleInList(orientation_helper, content_offset)) {
-          on_screen_children_.insert(item_holder);
-        } else if (base::FloatsLarger(
-                       orientation_helper->GetDecoratedStart(item_holder),
-                       list_end)) {
-          break;
-        }
+  const auto& vec = GetChildrenVector();
+  if (!vec.empty()) {
+    const float list_start = content_offset;
+    const float list_end = list_start + orientation_helper->GetMeasurement();
+    constexpr float kEps = 1e-3f;
+    auto it = std::lower_bound(
+        vec.begin(), vec.end(), list_start - kEps,
+        [orientation_helper](const ItemHolder* holder, float threshold) {
+          return holder &&
+                 orientation_helper->GetDecoratedEnd(holder) < threshold;
+        });
+    for (; it != vec.end(); ++it) {
+      ItemHolder* item_holder = *it;
+      if (!item_holder) {
+        continue;
+      }
+      if (item_holder->VisibleInList(orientation_helper, content_offset)) {
+        on_screen_children_.insert(item_holder);
+      } else if (base::FloatsLarger(
+                     orientation_helper->GetDecoratedStart(item_holder),
+                     list_end)) {
+        break;
       }
     }
-  } else {
-    ForEachChild(
-        [this, content_offset, &orientation_helper](ItemHolder* item_holder) {
-          if (item_holder &&
-              item_holder->VisibleInList(orientation_helper, content_offset)) {
-            on_screen_children_.insert(item_holder);
-          }
-          return false;
-        });
   }
+  // This trace event is used to output the debug info.
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, LIST_CHILDREN_UPDATE_ON_SCREEN_CHILD,
+              [this](lynx::perfetto::EventContext ctx) {
+                UpdateTraceDebugInfo(ctx.event());
+              });
+}
+
+/*
+ * Rebuild on_screen_children_ from the holders in candidates that intersect
+ * the current viewport. Regular lists pass children_. Circular lists pass
+ * only the holders used for filling or preloading in this pass.
+ * For example, if this pass fills only items 9, 0, and 1, item 5 is excluded
+ * even if its old coordinates still fall within the viewport.
+ */
+void ListChildrenHelper::UpdateOnScreenChildren(
+    ListOrientationHelper* orientation_helper, float content_offset,
+    const ItemHolderSet& candidates) {
+  if (!orientation_helper) {
+    return;
+  }
+  on_screen_children_.clear();
+  ForEachChild(candidates, [this, content_offset,
+                            &orientation_helper](ItemHolder* item_holder) {
+    if (item_holder &&
+        item_holder->VisibleInList(orientation_helper, content_offset)) {
+      on_screen_children_.insert(item_holder);
+    }
+    return false;
+  });
   // This trace event is used to output the debug info.
   TRACE_EVENT(LYNX_TRACE_CATEGORY, LIST_CHILDREN_UPDATE_ON_SCREEN_CHILD,
               [this](lynx::perfetto::EventContext ctx) {
@@ -314,6 +337,9 @@ void ListChildrenHelper::HandleLayoutOrScrollResult(
                  }
                  return false;
                });
+  // TODO: Base recycling on attached_children_ - new_binding_children.
+  // A late async binding can attach outside the retained window without ever
+  // entering last_binding_children_, so the current difference misses it.
   // Update new removed ItemHolders.
   ForEachChild(new_binding_children, [this](ItemHolder* item_holder) {
     last_binding_children_.erase(item_holder);
