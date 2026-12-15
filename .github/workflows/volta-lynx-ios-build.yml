@@ -16,12 +16,12 @@ on:
       primjs_ref:
         description: 'Branch or tag of suisanka/primjs used for compilation headers'
         required: false
-        default: 'volta-4.5-8dc9513'
+        default: 'volta-4.5-5ab8c86'
         type: string
       primjs_pods_url:
         description: 'Prebuilt PrimJS iOS pods zip URL for combined end-to-end smoke verification'
         required: false
-        default: 'https://github.com/suisanka/primjs/releases/download/volta-4.5-8dc9513/primjs-ios-pods-volta-4.5-8dc9513.zip'
+        default: 'https://github.com/suisanka/primjs/releases/download/volta-4.5-5ab8c86/primjs-ios-pods-volta-4.5-5ab8c86.zip'
         type: string
       publish_release:
         description: 'Upload lynx-ios-pods-<release_tag>.zip to GitHub Release (preserving existing assets)'
